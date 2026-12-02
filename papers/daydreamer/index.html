@@ -1,0 +1,312 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="以简洁的 Markdown 论文卡片记录核心方法，快速复习与关联思考。"><title>DayDreamer：直接在真实机器人上学习世界模型与行为 · 🌰小站</title><link rel="stylesheet" href="/assets/style.css?v=research-notes"><link rel="stylesheet" href="/assets/katex/katex.min.css"><header><a href="/">🌰小站</a><button id="theme" aria-label="切换深色模式">深色模式</button></header><main><div class="note"><a href="/">HOME</a><h1>DayDreamer：直接在真实机器人上学习世界模型与行为</h1><p class="summary">通过潜空间想象和异步学习，让四种真实机器人直接从交互中学会运动、抓放和导航。</p><blockquote>
+<p>中文精读笔记；论文版本：arXiv:2206.14176v1；整理日期：2026-12-02。分析依据论文全文与附录；推断与实验证据在正文中区分。</p>
+</blockquote>
+<h2>核心信息</h2>
+<ul>
+<li>标题：DayDreamer: World Models for Physical Robot Learning</li>
+<li>标题翻译：DayDreamer：用于真实机器人学习的世界模型</li>
+<li>作者：Philipp Wu、Alejandro Escontrela、Danijar Hafner、Ken Goldberg、Pieter Abbeel；前三位共同一作</li>
+<li>机构：加州大学伯克利分校</li>
+<li>发表时间：2022 年 6 月 28 日，arXiv v1</li>
+<li>发表渠道：本笔记依据 arXiv 版本</li>
+<li>DOI：10.48550/arXiv.2206.14176</li>
+<li>arXiv：2206.14176v1</li>
+<li>论文链接：<a href="https://arxiv.org/abs/2206.14176">摘要页</a>、<a href="https://arxiv.org/pdf/2206.14176">全文</a></li>
+<li>代码 / 项目：<a href="https://danijar.com/daydreamer">项目主页</a>；本文公开实验基础设施，本笔记未逐行核验代码</li>
+<li>数据 / 资源：四种真实机器人的在线交互；不是离线数据集训练</li>
+<li>论文类型：方法应用与真实系统验证；作者明确没有引入新算法</li>
+</ul>
+<h2>原文摘要翻译</h2>
+<p>为了在复杂环境中完成任务，机器人需要从经验中学习。深度强化学习是常见的机器人学习方法，但需要大量试错，这限制了它在物理世界中的应用。因此，机器人学习的许多进展依赖模拟器。然而，模拟器无法充分捕捉真实世界的复杂性，容易受到仿真误差影响，所得行为也不会自行适应世界变化。</p>
+<p><code>Dreamer</code> 最近通过在学习到的世界模型中规划，展示了以少量交互学习的潜力，在视频游戏中超过纯强化学习。学习一个预测潜在动作结果的世界模型，便能在想象中规划，减少真实环境中所需的试错。但它能否加速真实机器人学习，仍不清楚。</p>
+<p>本文把 <code>Dreamer</code> 应用于四种机器人，直接在真实世界中在线学习，不使用任何模拟器。它能让四足机器人从零开始，在没有重置的情况下于一小时内学会从仰躺翻身、站立和行走。随后对机器人施加推扰，发现它能在十分钟内适应，抵抗扰动或迅速翻身重新站起。两种机械臂通过相机图像和稀疏奖励学习抓放多个物体，表现接近人工操作。轮式机器人仅凭相机图像学习到达目标位置，并自动解决朝向歧义。</p>
+<p>所有实验使用相同超参数。结果表明，<code>Dreamer</code> 能在真实世界中在线学习，构成一个有力基线。作者公开了基础设施，供世界模型在机器人学习中的后续应用使用。</p>
+<h2>创新点</h2>
+<ol>
+<li><strong>验证既有世界模型算法能直接学习真实机器人行为。</strong> 贡献是四类硬件上的系统性应用证据，不是新的动力学模型、损失函数或策略梯度算法。</li>
+<li><strong>把模型与行为学习改为异步后台计算。</strong> 执行线程持续控制机器人，学习线程持续利用已有数据更新网络，避免控制动作等待一次完整训练。</li>
+<li><strong>在统一学习超参数下覆盖不同任务结构。</strong> 实验横跨连续与离散动作、稠密与稀疏奖励、本体感觉与图像，支持方法具有一定跨平台适用性。</li>
+<li><strong>展示持续在线学习的适应能力。</strong> 四足推扰与机械臂光照变化检验的都是继续学习后的适应，而非冻结策略的零样本鲁棒性。</li>
+</ol>
+<h2>一句话总结</h2>
+<p>DayDreamer 把 DreamerV2 的潜空间世界模型与想象策略学习搬到真实硬件上，用异步采集减少等待，在四种经过工程设计的任务中证明了无模拟器在线学习的可行性。</p>
+<h2>背景与问题</h2>
+<h3>真正昂贵的是物理试错</h3>
+<p>本文研究的是机器人能否直接从真实交互中学会行为，而不先依赖模拟器或专家示范。真实动作耗费时间，还带来碰撞、磨损、搬移和维修成本；不能像游戏或模拟器那样廉价地并行重开大量环境。因此，只在模拟器里达到高分，并不说明算法已经适合真实在线学习。</p>
+<p>世界模型提供一种重复利用经验的方式：先从已有交互学习动作后果，再在模型内部生成大量训练轨迹。机器人不必真的执行每一个用于优化策略的动作。关键问题在于，真实视觉、接触和传感器误差都比简化模拟环境复杂，模型能否在足够少的数据下学到对控制有用的预测，而非只生成看似合理的画面？</p>
+<h3>四个平台分别检验什么</h3>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_1.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_1.png" alt="Figure 1" loading="lazy" /></a><figcaption>原图 1：A1 四足、UR5 机械臂、XArm 机械臂与 Sphero 轮式机器人。四个任务各自训练模型和策略，共用的是算法及超参数。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<table>
+<thead>
+<tr>
+<th>平台</th>
+<th>任务</th>
+<th>输入</th>
+<th>动作</th>
+<th>核心挑战</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A1</td>
+<td>仰躺恢复、站立、向前移动</td>
+<td>电机角度、朝向、角速度</td>
+<td>连续电机角度目标</td>
+<td>高频控制、跌倒恢复</td>
+</tr>
+<tr>
+<td>UR5</td>
+<td>三个球在两个箱子间抓放</td>
+<td>RGB 与本体感觉</td>
+<td>离散末端移动及夹爪切换</td>
+<td>视觉定位、多物体、稀疏奖励</td>
+</tr>
+<tr>
+<td>XArm</td>
+<td>软物体抓放</td>
+<td>RGB、深度与本体感觉</td>
+<td>类似 UR5 的离散动作</td>
+<td>多模态、软物体与绳索动力学</td>
+</tr>
+<tr>
+<td>Sphero</td>
+<td>到达固定目标</td>
+<td>俯视 RGB 图像</td>
+<td>连续电机力矩</td>
+<td>单帧朝向歧义、欠驱动运动</td>
+</tr>
+</tbody></table>
+<h2>现有方法的局限</h2>
+<p>无模型强化学习直接从采样经验优化策略，却通常需要大量真实试错。本文以软演员评论家算法 <code>SAC</code>、组合多种深度 Q 学习改进的 <code>Rainbow</code>、近端策略优化 <code>PPO</code> 和视觉连续控制算法 <code>DrQv2</code> 作为不同任务的基线。它们各自适配相应动作与观察空间，不能把某一个基线在单任务上的失败泛化到所有无模型算法。</p>
+<p>仿真预训练能大幅降低真实试错量，但必须处理模拟器与真实世界的差异。任务、物体或光照变化后，冻结策略还可能需要重新适应。本文选择直接在线学习来避开仿真建模与迁移过程，但这也把采集风险留在真实硬件上。</p>
+<p>像素空间的动作条件视频预测也能支持机器人规划，例如 <code>Visual Foresight</code>。然而，规划时反复生成高维图像增加计算开销，预测还可能逐步漂移。本文沿用 <code>Dreamer</code> 的潜空间方案：行为学习只在紧凑状态中推演，图像解码主要服务模型训练与人工检查。这个算法思路来自前置工作，本文贡献在其真实系统实现和验证。（引言、相关工作。）</p>
+<h2>核心思路与挑战</h2>
+<p>核心思路是把少量真实经历转换为可以反复利用的内部训练环境。机器人执行当前策略，记录多模态观察、动作和奖励；世界模型学习这些序列；策略再通过模型预测的未来改进，随后收集更好的真实数据，形成持续循环。</p>
+<p>三个挑战决定这一循环能否实际工作。第一，多模态观察只反映部分环境信息，需要通过历史建立潜状态；第二，真实控制不能等待昂贵训练，因此执行和学习必须解耦；第三，短期想象可能漏掉抓起后再运输、跌倒后再恢复等长期收益，需要价值网络补足窗口之外的后果。</p>
+<p>本文不要求图像预测达到像素级完美，而要求潜状态足以预测与任务有关的后果。这降低了行为训练成本，却也留下模型利用错误预测的风险；后面的实验主要检验最终行为，没有单独证明每个模型组件的因果贡献。</p>
+<h2>方法</h2>
+<h3>方法流程</h3>
+<p>真实机器人采集 → 回放子序列 → 更新世界模型 → 潜空间想象并训练策略和价值 → 更新执行策略，继续交互。</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>输入</th>
+<th>做什么</th>
+<th>输出</th>
+<th>本文新做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>真实采集</td>
+<td>当前策略、传感器与潜状态</td>
+<td>执行动作并记录观察、动作和奖励</td>
+<td>回放序列</td>
+<td>沿用 Dreamer；提供异步硬件接口</td>
+</tr>
+<tr>
+<td>世界模型学习</td>
+<td>回放子序列</td>
+<td>融合观察并学习潜在动力学、重建和奖励预测</td>
+<td>更新后的世界模型</td>
+<td>沿用 DreamerV2</td>
+</tr>
+<tr>
+<td>想象策略学习</td>
+<td>潜状态和冻结的模型</td>
+<td>推演潜空间轨迹，训练策略与价值网络</td>
+<td>供执行线程使用的策略</td>
+<td>沿用 DreamerV2，并与真实执行并行</td>
+</tr>
+</tbody></table>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_2.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_2.png" alt="Figure 2" loading="lazy" /></a><figcaption>原图 2：真实采集、回放、模型学习和策略更新组成闭环；异步线程允许机器人运动时继续训练。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<h3>一条数据序列长什么样</h3>
+<p>回放中保存的是带时间顺序的观察、动作与奖励，训练时抽取子序列。例如 UR5 的一步包含外部相机画面、关节角、夹爪位置、末端笛卡尔位置，刚执行的离散动作，以及本步抓起、放回或跨箱放置产生的奖励。它不需要人为标注物体三维坐标；视觉定位由模型从图像与交互后果中学习。</p>
+<p>附录 D 给出批大小 32、序列长度 32，回放容量一百万条、开始学习阈值一万步。这里的一批是 32 条真实数据子序列，不是论文所说典型约 16K 的潜空间行为训练批量；二者处于不同训练环节，不能混成同一个批次参数。</p>
+<h3>多模态观察到循环潜状态</h3>
+<p>模型采用循环状态空间模型 <code>RSSM</code>。它用确定性的循环记忆 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">h_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">h</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 汇总过去信息，再配合随机潜变量 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">z_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.044em;">z</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.044em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 表示当前不确定性，合起来构成供控制使用的状态 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>s</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">s_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>。当前真实观察存在时，编码器根据历史、动作和新观察推断潜状态；想象未来时，动力学网络只用此前状态和动作预测后继状态。</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>q</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>s</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><msub><mi>a</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><msub><mi>x</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>p</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>s</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><msub><mi>a</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mover accent="true"><mi>x</mi><mo>^</mo></mover><mi>t</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">dec</mi><mo>⁡</mo></mrow><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>s</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mover accent="true"><mi>r</mi><mo>^</mo></mover><mi>t</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">rew</mi><mo>⁡</mo></mrow><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">q_\theta(s_t\mid s_{t-1},a_{t-1},x_t),\qquad p_\theta(s_t\mid s_{t-1},a_{t-1}),\qquad \hat x_t=\operatorname{dec}_\theta(s_t),\qquad \hat r_t=\operatorname{rew}_\theta(s_{t+1}).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">q</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">x</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.2222em;"><span class="mord">^</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mop"><span class="mord mathrm">dec</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0278em;">r</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">^</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0278em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mop"><span class="mord mathrm" style="margin-right:0.0139em;">rew</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span>
+<p>这四项依次对应编码、动力学、观察解码和奖励预测；最后一项遵循原文按动作结果索引奖励的写法。$x_t$ 包含全部传感模态。编码器融合图像、深度和本体感觉，解码器重建它们以提供丰富学习信号；奖励网络则预测机器人在真实交互中得到的任务反馈。</p>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_3.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_3.png" alt="Figure 3" loading="lazy" /></a><figcaption>原图 3：左侧利用真实子序列训练潜状态与重建；右侧先从观察建立初态，再仅沿潜空间想象，训练策略和价值网络。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<p>模型各部分联合优化，采用随机反向传播。附录列出循环状态大小 512、32 个潜变量且每个 32 类、KL 平衡系数 0.8；KL 平衡用于调节观察后验与动力学预测分布的匹配。主文没有完整展开新的世界模型损失，不能把后续版本的训练技巧自动归到本文。</p>
+<h3>价值自举与两种动作梯度</h3>
+<p>策略网络根据潜状态输出动作分布，价值网络预测未来奖励总和。行为训练在想象轨迹中进行，采用混合多种步数回报的 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>λ</mi></mrow><annotation encoding="application/x-tex">\lambda</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal">λ</span></span></span></span> 回报：</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>V</mi><mi>t</mi><mi>λ</mi></msubsup><mo>=</mo><msub><mover accent="true"><mi>r</mi><mo>^</mo></mover><mi>t</mi></msub><mo>+</mo><mi>γ</mi><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">[</mo><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>λ</mi><mo stretchy="false">)</mo><mi>v</mi><mo stretchy="false">(</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo>+</mo><mi>λ</mi><msubsup><mi>V</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow><mi>λ</mi></msubsup><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">]</mo><mo separator="true">,</mo><mspace width="2em"/><msubsup><mi>V</mi><mi>H</mi><mi>λ</mi></msubsup><mo>=</mo><mi>v</mi><mo stretchy="false">(</mo><msub><mi>s</mi><mi>H</mi></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">V_t^\lambda=\hat r_t+\gamma\big[(1-\lambda)v(s_{t+1})+\lambda V_{t+1}^\lambda\big],\qquad V_H^\lambda=v(s_H).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.1461em;vertical-align:-0.247em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.2222em;">V</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:-0.2222em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">λ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0278em;">r</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">^</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0278em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mord mathnormal" style="margin-right:0.0556em;">γ</span><span class="mord"><span class="delimsizing size1">[</span></span><span class="mopen">(</span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">λ</span><span class="mclose">)</span><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.2491em;vertical-align:-0.35em;"></span><span class="mord mathnormal">λ</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.2222em;">V</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:-0.2222em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">λ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.3053em;"><span></span></span></span></span></span></span><span class="mord"><span class="delimsizing size1">]</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.2222em;">V</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:-0.2222em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0813em;">H</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">λ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0813em;">H</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span>
+<p>终点处的价值估计把显式想象窗口以外的收益纳入目标，避免策略只顾短期动作。价值网络回归这一目标，策略最大化它，并加入熵激励维持探索。计算目标时采用缓慢更新的价值网络副本，附录给出折扣与回报混合系数均为 0.95、目标网络更新间隔 100。</p>
+<p>连续动作通过重参数化梯度直接沿可微动力学反传，离散动作则使用基于动作对数概率的 <code>REINFORCE</code> 估计，以价值网络作基线。因而不能说四个任务全部都用完全相同的解析动作梯度；共享的是世界模型与演员评论家框架。</p>
+<p>策略和价值损失不会更新世界模型参数，否则模型可能通过编造更高奖励来迎合策略。冻结模型权重同时保留模型关于输入的导数，是连续控制下反向传播得以成立的关键区别。行为学习不需逐步解码图像，只在模型检查时才生成可视化预测。</p>
+<p>想象视野存在一处原文差异：正文写 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>H</mi><mo>=</mo><mn>16</mn></mrow><annotation encoding="application/x-tex">H=16</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">16</span></span></span></span>，附录 D 表格写 15。本笔记保留这一不一致；复现时需要核对作者代码和对应配置，不能任取一个数再声称论文处处一致。</p>
+<h3>异步实现与一个具体例子</h3>
+<p>执行线程负责低时延动作计算，学习线程持续训练模型、策略和价值。与按固定交互步数启动更新不同，这套实现没有限制更新频率的训练频率超参数，学习不必等待机器人走完下一步。因此，“同超参数”并不保证每个任务每条真实数据经历相同次数的梯度更新，实际比率还取决于动作频率和计算吞吐。</p>
+<p>以 UR5 抓球为例：相机和关节读数先被编码为潜状态，策略选择向球移动或闭合夹爪，真实机器人执行后把新观察与奖励记入回放。学习线程据此修正潜在动力学和奖励预测，再在想象中比较更有价值的行为，价值网络使“跨箱成功放置”的收益传回前面的移动与抓取。部署时直接执行策略，不是每一步重新搜索大量候选动作序列。这里是按论文机制还原的信息流，并非代码级轨迹重放。</p>
+<table>
+<thead>
+<tr>
+<th>通用实现参数</th>
+<th>附录 D 设定</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>隐藏层</td>
+<td>多层感知机 4 × 512</td>
+</tr>
+<tr>
+<td>激活</td>
+<td>层归一化与 ELU</td>
+</tr>
+<tr>
+<td>优化器学习率</td>
+<td>0.0001</td>
+</tr>
+<tr>
+<td>梯度裁剪</td>
+<td>100</td>
+</tr>
+<tr>
+<td>Adam 数值稳定项</td>
+<td>0.000001</td>
+</tr>
+<tr>
+<td>想象视野</td>
+<td>附录 15；正文 16</td>
+</tr>
+</tbody></table>
+<h2>实验证据</h2>
+<h3>四个平台的结果和对照</h3>
+<table>
+<thead>
+<tr>
+<th>平台</th>
+<th>控制频率</th>
+<th>主要结果</th>
+<th>对照及结论边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A1</td>
+<td>20 Hz</td>
+<td>约 1 小时学会翻身、站立、前进；追加推扰训练约 10 分钟适应</td>
+<td>SAC 在给定预算下能翻身，但未学会站立或行走</td>
+</tr>
+<tr>
+<td>UR5</td>
+<td>2 Hz</td>
+<td>8 小时约 2.5 个物体/分钟</td>
+<td>Rainbow 与 PPO 陷于同箱抓起再放下；接近同控制接口人工参照</td>
+</tr>
+<tr>
+<td>XArm</td>
+<td>约 0.5 Hz</td>
+<td>10 小时约 3.1 个物体/分钟</td>
+<td>Rainbow 未解出抓放；接近人工参照</td>
+</tr>
+<tr>
+<td>Sphero</td>
+<td>2 Hz</td>
+<td>约 2 小时学会导航，平均距离约 0.15</td>
+<td>距离按场地尺寸归一化；与 DrQv2 表现相近</td>
+</tr>
+</tbody></table>
+<p>这些实验支持直接真实学习的可行性，尤其是有限交互预算下的运动和抓放。但不同任务的指标、控制频率和动作约束不同，不能把小时数当作统一样本复杂度，也不能把四个独立训练的策略称为跨机器人通用策略。</p>
+<h3>A1：从仰躺恢复到行走</h3>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_4.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_4.png" alt="Figure 4" loading="lazy" /></a><figcaption>原图 4：仰躺、翻身与行走示例及训练曲线。实心点标出跌回仰躺的时刻；该曲线只有一次训练运行，阴影表示时间分箱内的标准差。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<p>A1 有 12 个电机，动作是由底层比例微分控制器实现的电机角度目标。为保护硬件，作者用巴特沃斯滤波器去除高频指令。奖励是直立、髋、肩、膝姿态和前进速度五项之和；后一项只有在前面各项至少满足 0.7 时才激活。这实际上提供了明确的任务分解，不能理解为仅给一个“走得好不好”的黑箱分数就自动发现全部行为。</p>
+<p>机器人前约 5 分钟能从背部翻到脚上，再过约 20 分钟学会站立，约一小时形成向前移动的跳跃式步态。随后持续施加杆推，追加约十分钟在线学习后，能够抵抗轻推或在重推后翻身恢复。论文并未给出标准化推力大小、冻结策略对照或恢复成功率分布，因而这主要是持续适应的行为证据。</p>
+<p>“无需重置”指没有在每次跌倒后用恢复控制器或人工把它摆回站立。机器人到达训练场地边缘时仍有人搬移，但保持其关节配置和朝向。相比之下，SAC 训练时还发生过腿部锁死，需要人工帮助解除。因此，论文不是在声称所有训练都完全无人干预。（§3.1。）</p>
+<blockquote>
+<p><strong>Figure 8 图像占位</strong>
+建议位置：实验证据 / A1：从仰躺恢复到行走
+放置原因：原图展示在线推扰适应的硬件设置。
+当前状态：自动候选裁图未通过质量筛选，保留原文第 5 页图像位置供查阅；定量结论按正文记录。
+论文原图编号：Figure 8</p>
+</blockquote>
+<h3>UR5：稀疏奖励与跨箱运输</h3>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_5.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_5.png" alt="Figure 5" loading="lazy" /></a><figcaption>原图 5：三球抓放示例及物体运输速率。人工参照由三名操作者使用操纵杆完成，不能等同于人直接徒手抓放的能力上限。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<p>UR5 观察由 RGB、关节角、夹爪位置和末端位置组成。夹爪部分闭合用于检测成功抓起，奖励 +1；放回同箱奖励 −1；放入另一箱奖励 +10。离散动作沿三个坐标轴增量移动或切换夹爪，但只有抓着物体时才能沿竖直方向移动，到正确箱体上方会自动打开夹爪。这些限制减少搜索难度，也明确规定了动作接口。</p>
+<p>前约两小时提升较慢，之后从视觉定位、靠近抓取逐步发展到精确抓取和把角落里的球推出来，8 小时约达 2.5 个/分钟。Rainbow 和 PPO 在该预算下只学会抓起后立即放回的局部行为。作者推测它们需要更多经验；本文没有通过更长训练证明它们最终无法完成任务。人工参照来自三名操作者的操纵杆操作，原文写为记录 20 分钟，未展开每人的分配及跨操作者统计。（§3.2。）</p>
+<h3>XArm：多模态与任务辅助</h3>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_6.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_6.png" alt="Figure 6" loading="lazy" /></a><figcaption>原图 6：低成本机械臂的软物体抓放及运输速率。物体与夹爪相连的绳索是任务设定的一部分。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<p>XArm 是七自由度机械臂，观察在 UR5 基础上加入 RealSense 深度图。箱子没有斜面，为减少物体卡在角落，作者用绳子连接物体和夹爪；这降低了不可恢复状态的风险，同时引入更复杂的绳索与软物体动力学。算法有时会先拉绳把物体从角落拖出来，再抓取，说明它能利用环境中实际存在的交互方式。</p>
+<p>10 小时后平均运输速率约 3.1 个/分钟，接近同接口人工参照，Rainbow 停留在同箱抓放。这里的成功不能直接外推到任意未连接物体、杂乱箱体或全自由度动作控制。实验为各平台分别训练，统一超参数减少了调参负担，但没有取消任务工程。（§3.3。）</p>
+<h3>Sphero 与环境变化：正面结果之外</h3>
+<figure class="paper-figure"><a href="/assets/daydreamer/figure_7.png" target="_blank" rel="noopener"><img src="/assets/daydreamer/figure_7.png" alt="Figure 7" loading="lazy" /></a><figcaption>原图 7：Sphero 从俯视 RGB 图像学习固定目标导航；与视觉增强的无模型基线 DrQv2 表现接近。 <a href="https://arxiv.org/abs/2206.14176v1">来源：原论文 2206.14176v1</a></figcaption></figure>
+
+<p>Sphero 外形对称，仅靠一帧图像难以判断朝向；循环状态需要结合此前动作及运动结果推断它。奖励是到固定目标的负欧氏距离，平均距离约 0.15 使用场地尺寸为单位，并对时间步求平均，不是 0.15 米，也不是最终到达误差。每 100 步结束一回合，用高功率随机动作重新随机化位置。因此，A1 的无重置结果不适用于这一任务。</p>
+<p>约两小时内学会到达目标并保持附近，但 DrQv2 达到相近表现。这是本文最重要的收益边界之一：世界模型在这组视觉连续控制实验中可用，却没有展示相对于强无模型基线的显著优势。（§3.4。）</p>
+<p>附录 A 另外展示光照变化。XArm 在日落后训练，日出强光和阴影使图像分布变化、表现下降，继续在线学习约五小时后恢复并超过原有表现。它证明的是具备新数据时的适应潜力，不能把五小时适应称为瞬时鲁棒性。附录 B 的想象视频还出现静止橙球变成绿球的错误，提醒读者图像生成不等于真实物理轨迹。</p>
+<h3>主张与证据的对应关系</h3>
+<table>
+<thead>
+<tr>
+<th>挑战</th>
+<th>解决它的模块</th>
+<th>支撑实验</th>
+<th>缺少的对照</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>实际试错昂贵</td>
+<td>回放模型与潜空间想象</td>
+<td>四平台成绩与相应基线</td>
+<td>统一硬件、计算与交互预算下的完整成本表</td>
+</tr>
+<tr>
+<td>多模态和历史歧义</td>
+<td>RSSM 融合与循环记忆</td>
+<td>XArm RGB-D、Sphero 导航</td>
+<td>去掉记忆或深度的组件消融</td>
+</tr>
+<tr>
+<td>控制不能等待训练</td>
+<td>异步执行与学习</td>
+<td>不同控制频率下成功运行</td>
+<td>同步实现的等计算对照及端到端时延表</td>
+</tr>
+<tr>
+<td>条件会随时间变化</td>
+<td>持续采集和更新</td>
+<td>推扰与日出光照适应</td>
+<td>冻结策略、多次变化及重复种子</td>
+</tr>
+</tbody></table>
+<p>基线按当时任务需求选择，视觉基线将本体感觉广播为额外图像通道，以支持多模态输入。结果比较的意义是给定预算下的实用表现；论文没有列出所有基线完全相等的调参搜索成本。尤其不能把图 4 的阴影解释为多次独立运行的置信区间，全文也没有建立所有任务的明确多种子显著性结论。</p>
+<h2>深度分析</h2>
+<h3>世界模型的价值是生成有用训练经历</h3>
+<p>本文的模型不只是一个图像预测器。潜状态把传感器历史压缩为行为学习可用的内部状态，动力学生成未来状态，奖励预测与价值自举再给策略方向。行为训练无需每步重建画面，使真实机器人的少量经验能支持大量内部练习；这个结构解释了它为什么有机会比直接真实试错更省数据。</p>
+<p>不过，本文没有对模型、记忆、价值自举和异步实现分别做充分消融。因此，上述是算法机制与实验表现相容的解释，而不是本文已经逐项证实的因果分解。Sphero 的基线结果尤其表明：是否划算取决于任务、数据预算和已有算法强度，不能只凭使用世界模型就推断一定领先。</p>
+<h3>同一超参数不等于同一问题设定</h3>
+<p>四个平台共享学习超参数，但各自有传感接口、动作限制、奖励、控制频率和环境辅助。A1 使用分阶段激活的稠密奖励与指令滤波；机械臂使用离散动作和自动夹爪逻辑；XArm 使用绳索；Sphero 使用固定目标与随机动作复位。这些设计让真实在线学习可操作，也使“开箱即用”具有明确前提。</p>
+<p>异步训练进一步使真实交互量和梯度计算量分离。低频机械臂在两次动作间有更多后台计算时间，而 A1 更强调动作时延。因而报告一小时或十小时并不能单独说明算法对每一步数据的利用率；复现时还应记录实际更新率、模型陈旧程度、通信时延和人工值守时间。论文没有给出完整的计算与人力总账。</p>
+<h3>与模型迁移和安全性的区别</h3>
+<p>本文直接在真实系统中拟合模型，绕开了先建模拟器再迁移的流程，但没有保证安全。真实磨损与维修仍然存在，能够自己翻身不等于在任意地面和障碍物附近都可安全探索。持续适应也需要在环境变化后继续交互，其成本不能从最终恢复的曲线上消失。</p>
+<p>把这里的启示迁移到其他机器人时，一个合理判断是先检查潜状态是否保留控制所需信息，并建立可持续采集的动作接口，再评估内部想象能否降低真实交互需求。若任务缺少可恢复状态、物体无法自动回收或传感分布快速变化，原有结果不足以保证同样成功。这是基于论文机制提出的适用条件，不是作者已完成的实验。</p>
+<h2>局限</h2>
+<p>真实训练耗时虽显著低于许多传统流程，硬件仍可能磨损，需要人工介入或维修。作者明确提出应进一步延长训练，以探索 Dreamer 与基线的极限；现有预算中的失败不能替代长期能力上限。</p>
+<p>任务数和变化范围有限。四个工程化任务支持跨平台可用性，但没有证明未见任务泛化、共享跨机器人权重或任意复杂物体操作。导航的强基线表现相近，也限制了“世界模型全面更好”的解释。</p>
+<p>实验统计与组件归因仍有不足。A1 主图为单次训练，其他结果不能自行补出未列明的重复次数；历史记忆、异步训练和模态融合缺少系统消融。主文与附录的想象视野存在差异，复现需要核对原始配置。</p>
+<p>环境辅助和人工干预是评估的一部分。A1 场地边缘搬移、机械臂的动作与夹爪约束、XArm 的绳索、Sphero 的随机复位，都应与学习速度一起报告。把这些设定省略后，再将结果称为完全无人自主学习，会超出论文证据。（局限段、§3、附录 A–D。）</p>
+<h2>阅读收获</h2>
+<h3>可迁移</h3>
+<ul>
+<li>将多模态历史压缩为潜状态，再在潜空间训练策略，适合视觉与本体感觉结合的任务；前提是表征保留任务相关信息。</li>
+<li>让执行线程与学习线程异步运行，可缓解真实机器人控制等待；前提是通信时延与策略版本更新受到监控。</li>
+</ul>
+<h3>下一步</h3>
+<ul>
+<li>在相同机器人上重复多个种子，并消融历史记忆与异步实现，检验跨任务收益来自模型还是系统吞吐。</li>
+<li>将受扰与光照测试分成冻结策略和继续学习两组，同时记录人工干预与维修时间，区分鲁棒性、适应和总成本。</li>
+</ul>
+<h2>前置文献</h2>
+<h3>关键前置文献</h3>
+<ul>
+<li>Hafner 等，2019. Dream to Control: Learning Behaviors by Latent Imagination（潜空间想象学习策略的 Dreamer 基础）</li>
+<li>Hafner 等，2020. Mastering Atari with Discrete World Models（本文直接使用的 DreamerV2 实现与离散潜状态）</li>
+<li>Hafner 等，2018. Learning Latent Dynamics for Planning from Pixels（循环状态空间模型 RSSM）</li>
+<li>Ebert 等，2018. Visual Foresight: Model-Based Deep Reinforcement Learning for Vision-Based Robotic Control（图像预测与在线规划的机器人前置路线）</li>
+</ul>
+<h2>关联论文</h2><ul><li><a href="/papers/supermimic/">SuperMimic：用一个可微世界模型扩展人形机器人全身控制</a></li><li><a href="/papers/world-model-four-routes/">世界模型四条路线：从内部模拟到机器人行动</a></li></ul></div></main><script src="/assets/app.js?v=research-notes" defer></script></html>
