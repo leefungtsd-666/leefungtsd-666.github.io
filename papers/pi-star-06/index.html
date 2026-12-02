@@ -1,0 +1,382 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="以简洁的 Markdown 论文卡片记录核心方法，快速复习与关联思考。"><title>π*₀.₆ / RECAP：让 VLA 从真实部署经验中进步 · 🌰小站</title><link rel="stylesheet" href="/assets/style.css?v=research-notes"><link rel="stylesheet" href="/assets/katex/katex.min.css"><header><a href="/">🌰小站</a><button id="theme" aria-label="切换深色模式">深色模式</button></header><main><div class="note"><a href="/">HOME</a><h1>π*₀.₆ / RECAP：让 VLA 从真实部署经验中进步</h1><p class="summary">用价值函数给动作质量贴标签，把自主尝试和人工纠错转化为更可靠、更快的机器人策略。</p><blockquote>
+<p>依据 arXiv:2511.14759v2 正文与附录；整理日期：2026-12-02。精确报告、近似读图与机制推断在正文中区分，原文存在的口径差异予以保留。</p>
+</blockquote>
+<h2>核心信息</h2>
+<ul>
+<li>标题：π*₀.₆: a VLA That Learns From Experience</li>
+<li>标题翻译：π*₀.₆：一个从经验中学习的视觉语言动作模型</li>
+<li>作者：Physical Intelligence 团队；Ali Amin、Raichelle Aniceto、Ashwin Balakrishna、Kevin Black 等联合作者，完整署名见论文首页</li>
+<li>机构：Physical Intelligence</li>
+<li>发表时间：2025 年 11 月 18 日首发；本笔记依据 11 月 19 日 v2</li>
+<li>发表渠道：arXiv 预印本</li>
+<li>DOI：10.48550/arXiv.2511.14759</li>
+<li>arXiv：2511.14759v2</li>
+<li>论文链接：<a href="https://arxiv.org/abs/2511.14759">摘要页</a>、<a href="https://arxiv.org/pdf/2511.14759v2">全文</a></li>
+<li>代码 / 项目：<a href="https://pi.website/blog/pistar06">官方项目介绍</a>；本笔记不声称已取得完整训练代码和数据</li>
+<li>数据 / 资源：多机器人示范、网络视觉语言数据、任务自主执行与遥操作纠错；采集规模见后文</li>
+<li>论文类型：方法</li>
+</ul>
+<h2>原文摘要翻译</h2>
+<p>本文研究视觉语言动作模型如何通过强化学习，在真实世界部署中持续改进。作者提出一种通用方法：通过优势条件策略，利用经验与纠错进行强化学习，简称 <code>RECAP</code>。它通过优势条件化训练 VLA，将示范、当前策略采集的数据，以及自主执行期间专家提供的遥操作干预等异构数据纳入自我改进过程。</p>
+<p>该方法首先通过离线强化学习预训练通用 VLA，称为 π*₀.₆；然后通过机器人上的数据采集，将它专门化为在下游任务中达到高性能的策略。完整方法训练出的模型能够在真实家庭折叠衣物、可靠组装纸箱，并使用专业浓缩咖啡机制作饮品。在一些最困难的任务上，任务吞吐量提升超过一倍，失败率大致减半。</p>
+<h2>创新点</h2>
+<ol>
+<li><strong>用优势条件训练代替直接对流匹配策略做复杂策略梯度更新。</strong> 先估计一个动作相对当前行为有多好，再把好坏指示作为模型输入，仍用熟悉的离散预测与连续流匹配目标训练策略。</li>
+<li><strong>统一利用示范、自主尝试和人工纠错。</strong> 数据不只保留成功案例；低质量动作也能通过负优势条件参与学习，纠错则提供恢复和探索困难状态的示例。</li>
+<li><strong>把奖励反馈贯穿预训练与任务迭代。</strong> 通用阶段先训练价值与优势条件模型，任务阶段再通过监督微调和反复真实采集提升表现，而不是只在已有 VLA 后面加一个独立残差控制器。</li>
+<li><strong>以吞吐和成功率共同衡量部署价值。</strong> 多样折衣、浓缩咖啡和装箱实验覆盖速度、可靠性、迭代改进以及特定错误行为的调整，但人工参与与部分数据口径差异仍是解释结果的边界。</li>
+</ol>
+<h2>一句话总结</h2>
+<p>RECAP 让价值函数给真实经验中的动作贴上“更好或更差”的条件标签，再用监督式训练从混合经验中提取更优 VLA 策略。</p>
+<h2>背景与问题</h2>
+<h3>为什么会模仿还需要练习</h3>
+<p>通用视觉语言动作模型 <code>VLA</code> 把图像、语言和机器人状态映射为动作，但示范训练并不会自动修复部署时真正发生的错误。机器人可能在不熟悉的姿态、接触或衣物布局中偏离示范分布；即使成功率很高，也可能动作缓慢。继续收集更多理想示范，未必能覆盖这些由策略自己造成的状态。</p>
+<p>本文要解决的是如何让一个大规模、以流匹配生成动作的 VLA，利用真实任务中的成功、失败和纠错提高可靠性与速度。这里的“从经验学习”不是建立可想象未来的世界模型；系统没有学习状态转移模型，而是训练价值函数评价进度，再据此改进策略。</p>
+<h3>模型名称与训练方法不要混用</h3>
+<table>
+<thead>
+<tr>
+<th>名称</th>
+<th>具体含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>π₀.₅</td>
+<td>前置通用 VLA，是模型演进的起点之一</td>
+</tr>
+<tr>
+<td>π₀.₆</td>
+<td>更大骨干、更多数据与条件的基础模型，监督预训练比较项</td>
+</tr>
+<tr>
+<td>π*₀.₆</td>
+<td>加入二值优势条件、适合强化学习的模型版本；不同训练阶段都有对应检查点</td>
+</tr>
+<tr>
+<td>RECAP</td>
+<td>将价值学习、优势条件训练、真实采集与纠错组合起来的训练方法</td>
+</tr>
+</tbody></table>
+<p>论文任务主要是长程真实操作：折衣、做咖啡和装箱。它们同时涉及接触、可变形物体或液体，不能只用单步动作预测误差判断系统好坏。作者因此同时关注每小时完成数量与完整回合成功率。</p>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_2.webp" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_2.webp" alt="Fig 2" loading="lazy" /></a><figcaption>原图 2：咖啡、装箱、折衣任务的真实执行阶段，说明任务包含多个相互依赖的操作。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<h2>现有方法的局限</h2>
+<p>只做示范学习或人工纠错，不能充分利用机器人已经经历的自主成功和失败。本文沿用由人决定何时接管的交互式数据聚合方式 <code>HG-DAgger</code>，但指出人工干预本身会打断动作，质量也不恒定；纠错擅长防止大错误和展示恢复，却未必能把整体速度推到更高水平。</p>
+<p>直接使用近端策略优化 <code>PPO</code> 等策略梯度方法，也面临大模型和真实采集约束。流匹配策略的精确动作对数似然不容易计算，而真实机器人又不能每做少量更新就廉价收集新数据。本文比较的 PPO 是为离线混合数据和流匹配专门实现的变体，不能将其结果概括为所有在线 PPO 的能力上限。</p>
+<p>优势加权回归 <code>AWR</code> 把好动作赋更高监督权重，容易实现，却会弱化或近似过滤大量低质量样本。本文希望保留这些样本对状态和行为表征的贡献，同时在执行时偏向高质量动作。优势条件化本身并非首次提出；其直接思想来源包括 <code>CFGRL</code>，创新主要是大规模 VLA、混合数据和真实迭代系统的组合。（§II、IV-B。）</p>
+<h2>核心思路与挑战</h2>
+<p>核心思路是把“这次动作有多好”转成一个额外条件，而不是直接用奖励梯度强行修改生成策略。训练时，同一模型看到正、负优势条件下的动作分布；推理时固定正优势，优先采样预计比参考行为更好的动作。</p>
+<p>这一做法要处理三个挑战。首先，成功标签稀疏，价值函数需要从整段经验中学会评价局部进度；其次，数据来自人类、当前与历史策略，价值代表的是混合行为，不能当作最优价值；最后，条件插入位置和梯度路径必须适配现有 VLA，既支持流匹配，也避免把正确的离散动作答案泄漏给连续动作专家。</p>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_1.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_1.png" alt="Fig 1" loading="lazy" /></a><figcaption>原图 1：预训练数据、VLA、价值函数与真实部署闭环。自主尝试、人工干预与结果标签在下一轮离线更新时汇合。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<h2>方法</h2>
+<h3>方法流程</h3>
+<p>通用离线预训练 → 任务示范微调 → 部署与纠错采集 → 聚合数据、重新估值与训练 → 再部署。</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>输入</th>
+<th>做什么</th>
+<th>输出</th>
+<th>本文新做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>离线预训练</td>
+<td>多任务示范及网络视觉语言数据</td>
+<td>训练价值函数并以优势条件训练通用 VLA</td>
+<td>预训练价值与策略检查点</td>
+<td>把奖励反馈纳入通用阶段</td>
+</tr>
+<tr>
+<td>任务 SFT</td>
+<td>目标任务示范和预训练模型</td>
+<td>固定正优势条件进行任务微调</td>
+<td>初始任务策略</td>
+<td>使用常见监督微调</td>
+</tr>
+<tr>
+<td>真实采集</td>
+<td>当前策略与目标任务</td>
+<td>收集自主尝试、结果标签与可选人工纠错，聚合历史数据</td>
+<td>更新后的任务数据集</td>
+<td>保留不同来源和不同质量经验</td>
+</tr>
+<tr>
+<td>重新训练与部署</td>
+<td>聚合数据和预训练检查点</td>
+<td>重估价值与优势条件，每轮从预训练检查点微调策略和价值</td>
+<td>改进策略，再次采集</td>
+<td>限制多轮漂移，迭代式离线更新</td>
+</tr>
+</tbody></table>
+<p>原算法 1 明确列出了上述子过程。一个容易漏掉的实现细节是：每轮价值和策略微调均从各自的预训练检查点开始，再使用累积任务数据训练，不是从上一轮模型接着训练。作者称这一选择有助于减少漂移；最终通用模型的训练方式又与任务专家不同，正文说明其从头训练，因此不能把专家循环直接当成所有模型的统一初始化规则。</p>
+<h3>价值函数：学习进度和失败代价</h3>
+<p>价值函数输入当前观察与语言，输出回报落在 <strong>201 个离散分箱</strong>上的概率。监督标签是已记录轨迹从当前时刻到结束的经验回报，训练使用交叉熵；预测分布取期望后得到连续价值。这是蒙特卡洛回报拟合，参考行为来自当前数据集的混合策略，不是通过最大化动作建立的最优 Q 函数。</p>
+<p>奖励的设计同时鼓励成功和速度：中间每步为 −1，成功终点为 0，失败终点为较大负数 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>−</mo><msub><mi>C</mi><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">l</mi></mrow></msub></mrow><annotation encoding="application/x-tex">-C_{\rm fail}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord">−</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0715em;">C</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0715em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">fail</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>。成功轨迹越短，负回报越少；失败额外受罚。不同任务按最大回合长度归一化到约 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><mo>−</mo><mn>1</mn><mo separator="true">,</mo><mn>0</mn><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">(-1,0)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">−</span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">0</span><span class="mclose">)</span></span></span></span>，降低任务时长差异。价值模型使用约 <strong>670M 参数的视觉语言骨干</strong>；图 3 将其进一步分解为视觉与语言部分，不能误把图中的较小语言参数数目当作完整价值 VLM 大小。模型还混入少量多模态网络任务，以缓解过拟合。</p>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_4.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_4.png" alt="Fig 4" loading="lazy" /></a><figcaption>原图 4：成功折衣与失败操作的价值轨迹。失误附近价值下降、恢复时回升，是价值函数与行为进度相关的定性例子，并非校准误差或因果归因的统计测量。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<h3>优势：比参考行为进步了多少</h3>
+<p>后训练阶段用同一轨迹未来 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mo>=</mo><mn>50</mn></mrow><annotation encoding="application/x-tex">N=50</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.109em;">N</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">50</span></span></span></span> 步的观察构造优势，再与任务阈值比较：</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mover accent="true"><mi>A</mi><mo>^</mo></mover><mi>t</mi></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mi>t</mi></mrow><mrow><mi>t</mi><mo>+</mo><mi>N</mi><mo>−</mo><mn>1</mn></mrow></munderover><msub><mi>r</mi><mi>j</mi></msub><mo>+</mo><msub><mi>V</mi><mi>ϕ</mi></msub><mo stretchy="false">(</mo><msub><mi>o</mi><mrow><mi>t</mi><mo>+</mo><mi>N</mi></mrow></msub><mo separator="true">,</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo><mo>−</mo><msub><mi>V</mi><mi>ϕ</mi></msub><mo stretchy="false">(</mo><msub><mi>o</mi><mi>t</mi></msub><mo separator="true">,</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>I</mi><mi>t</mi></msub><mo>=</mo><mn mathvariant="bold">1</mn><mo stretchy="false">[</mo><msub><mover accent="true"><mi>A</mi><mo>^</mo></mover><mi>t</mi></msub><mo>&gt;</mo><msub><mi>ϵ</mi><mi mathvariant="normal">ℓ</mi></msub><mo stretchy="false">]</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">\hat A_t=\sum_{j=t}^{t+N-1}r_j+V_\phi(o_{t+N},\ell)-V_\phi(o_t,\ell),\qquad I_t=\mathbf1[\hat A_t&gt;\epsilon_\ell].</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.0968em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.9468em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">A</span></span><span style="top:-3.2523em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1111em;"><span class="mord">^</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.2421em;vertical-align:-1.4138em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.8283em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">=</span><span class="mord mathnormal mtight">t</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mathnormal mtight" style="margin-right:0.109em;">N</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4138em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0278em;">r</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0278em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.0361em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.2222em;">V</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.2222em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">ϕ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mathnormal mtight" style="margin-right:0.109em;">N</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">ℓ</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.0361em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.2222em;">V</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.2222em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">ϕ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">ℓ</span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.1968em;vertical-align:-0.25em;"></span><span class="mord mathbf">1</span><span class="mopen">[</span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.9468em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">A</span></span><span style="top:-3.2523em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1111em;"><span class="mord">^</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">ϵ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">ℓ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">]</span><span class="mord">.</span></span></span></span></span>
+<p><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>o</mi></mrow><annotation encoding="application/x-tex">o</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">o</span></span></span></span> 是相机图像与机器人配置，$\ell$ 是任务语言，$V_\phi$ 是价值期望，$I_t$ 是二值改进指示。优势比较的是“实际走过的短段奖励加后继价值”与当前平均预期，而不是简单判断整条轨迹最终成功与否。因此，失败轨迹中的局部好动作也可能得到正标签，成功轨迹中浪费时间的动作也未必为正。</p>
+<p>预训练采用回报减当前价值的整段估计，以便每个样本只需一次价值推理；附录 F 指出这种估计方差较高，但在大量异构数据上效果可用。人工纠错动作被直接设为正优势，这是一条额外经验规则，不是价值模型已经证明所有纠错都更好。正文同时承认专家纠错质量会变化，值得作为潜在标签噪声看待。</p>
+<h3>策略提取：把动作质量写进输入</h3>
+<p>概念上，策略同时学习无条件行为分布和给定动作优劣时的分布：</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi mathvariant="script">L</mi><mi>π</mi></msub><mo>=</mo><msub><mi mathvariant="double-struck">E</mi><mi mathvariant="script">D</mi></msub><mrow><mo fence="true">[</mo><mo>−</mo><mi>log</mi><mo>⁡</mo><msub><mi>π</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>a</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>o</mi><mi>t</mi></msub><mo separator="true">,</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo><mo>−</mo><mi>α</mi><mi>log</mi><mo>⁡</mo><msub><mi>π</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>a</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>I</mi><mi>t</mi></msub><mo separator="true">,</mo><msub><mi>o</mi><mi>t</mi></msub><mo separator="true">,</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo><mo fence="true">]</mo></mrow><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">\mathcal L_\pi=\mathbb E_{\mathcal D}\left[-\log\pi_\theta(a_t\mid o_t,\ell)-\alpha\log\pi_\theta(a_t\mid I_t,o_t,\ell)\right].</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathcal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">π</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathbb">E</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathcal mtight" style="margin-right:0.0278em;">D</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;">[</span><span class="mord">−</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop">lo<span style="margin-right:0.0139em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">ℓ</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord mathnormal" style="margin-right:0.0037em;">α</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop">lo<span style="margin-right:0.0139em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">ℓ</span><span class="mclose">)</span><span class="mclose delimcenter" style="top:0em;">]</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">.</span></span></span></span></span>
+<p>训练没有把所有负样本删掉。模型学习“在这个场景下，正优势动作通常是什么样”，而执行时固定 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>I</mi><mo>=</mo><mtext>positive</mtext></mrow><annotation encoding="application/x-tex">I=\text{positive}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8623em;vertical-align:-0.1944em;"></span><span class="mord text"><span class="mord">positive</span></span></span></span></span>。默认引导系数 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>β</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">\beta=1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span> 即直接从正条件策略采样；需要时可用无分类器引导 <code>CFG</code> 组合条件与无条件预测，进一步偏向高优势分布。较大引导强度可能将动作推向支持范围边缘、引发激进行为，作者更依赖训练阈值，并在有用时采用约 1.5–2.5 的温和引导。</p>
+<p>实际实现以 <strong>30% 概率丢弃优势条件</strong>，代替显式调节上式中两类损失的系数。连续动作没有可直接精确计算的对数似然，因此上式是算法层面的说明，具体训练使用离散交叉熵加流匹配损失，并在附录 C 用与扩散相关的似然下界解释；不能说系统精确计算了连续策略似然再做普通最大似然训练。</p>
+<h3>VLA 架构、条件顺序与梯度边界</h3>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_3.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_3.png" alt="Fig 3" loading="lazy" /></a><figcaption>原图 3：独立价值模型产生优势标签，策略主干同时支持高层文本、FAST 离散动作和连续动作专家；图中的停止梯度是理解训练路径的关键。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<p>基础 π₀.₆ 采用 <strong>Gemma 3 4B</strong> 骨干和 <strong>860M 参数动作专家</strong>，观察含多相机图像、关节与夹爪状态，语言还可带任务元数据。模型先预测高层子任务，再生成动作块；高层预测频率低于低层动作生成，关节和夹爪命令在实验硬件上以 50 Hz 执行。论文没有给出可直接用于所有平台的统一动作块长度，本笔记不把动作频率误写成块长度。</p>
+<p>训练序列中，<code>Advantage: positive</code> 或 <code>Advantage: negative</code> 放在高层子任务之后、离散及连续动作之前。因此，优势条件直接影响的是动作分布，不直接条件化先前已经产生的高层子任务。FAST 是训练用离散动作表示；连续专家不读取真实 FAST 动作词元，两路基于共有条件独立预测，避免未来答案泄漏。</p>
+<p>模型沿用知识隔离 <code>KI</code>：主干参与离散动作及其他词元 的预测学习，连续动作专家使用流匹配，但其梯度不反传影响其余模型。这里“端到端训练整个 VLA”不能理解为每个损失都能经过所有模块。</p>
+<p>流匹配的插值时间又不同于真实机器人时间。沿用论文符号，带噪动作是 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>a</mi><mrow><mi>η</mi><mo separator="true">,</mo><mi>ω</mi></mrow></msup><mo>=</mo><mi>η</mi><mi>a</mi><mo>+</mo><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>η</mi><mo stretchy="false">)</mo><mi>ω</mi></mrow><annotation encoding="application/x-tex">a^{\eta,\omega}=\eta a+(1-\eta)\omega</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6644em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6644em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">η</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight" style="margin-right:0.0359em;">ω</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">η</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">η</span><span class="mclose">)</span><span class="mord mathnormal" style="margin-right:0.0359em;">ω</span></span></span></span>，其中 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ω</mi></mrow><annotation encoding="application/x-tex">\omega</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">ω</span></span></span></span> 是高斯噪声；其实现损失按原文约定预测噪声与动作之间的差。不要把它和另一份代码中相反的时间方向混用，也不要把连续生成目标直接当作物理关节速度。</p>
+<h3>一条样本和一个闭环实例</h3>
+<p>一条任务数据样本需要保存当前图像、关节夹爪状态、任务语言与元数据、实际动作块、轨迹结果标签，以及是否属于人工纠错。为了生成后训练优势，还需同一轨迹未来约 50 步的观察和这段奖励。高层子任务与 FAST 动作标签属于对应监督支路；网络视觉语言样本只提供自身任务监督，不会凭空拥有机器人动作标签。</p>
+<p>以咖啡任务为例，机器人拿着手柄向咖啡机移动，随后发生偏移并得到较差的后继状态价值；这段动作可以得到负优势。人类接管调整插入姿态时，纠错动作按规则标为正。训练把两段都保留，分别置于不同优势条件；部署下一版时固定正优势，偏向更可靠的调整方式。这个例子说明信息如何流动，不是从数据集中抽出的真实数值记录。</p>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_5.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_5.png" alt="Fig 5" loading="lazy" /></a><figcaption>原图 5：后训练实验采用静态双臂，每臂 6 自由度与平行夹爪，三个相机分别位于中间基座和两只手腕。预训练包含更多机器人，但本文定量迭代实验不是跨机器人共享策略测试。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<h3>阈值设定存在原文口径差异</h3>
+<p>正文 V-D 写预训练阈值为价值函数预测值的“30% 百分位”，附录 F 则明确按优势估计设置阈值，使约 <strong>30% 示范样本被标为正</strong>，用随机 10k 样本估计。二者既在统计对象上不同，也不能把“第 30 百分位以上”直接等同于“30% 为正”。后训练附录一般保留约 40% 正标签，简单 T 恤与短裤任务则约 10%，以从本来成功但较慢的行为中选出更高质量动作。</p>
+<p>本笔记保留这一差异。复现时可以把附录作为更具体的操作描述，但需要明确声明所选口径并做敏感性分析；不能擅自把正文改写为已确认的 70% 分位。</p>
+<h2>实验证据</h2>
+<h3>任务和指标如何定义</h3>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_6.webp" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_6.webp" alt="Fig 6" loading="lazy" /></a><figcaption>原图 6：五种评估设置的初始状态、成功状态与质量判据。多样衣物训练覆盖 11 类，主要定量比较选用纽扣衬衫。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<table>
+<thead>
+<tr>
+<th>设置</th>
+<th>成功判据与时间上限</th>
+<th>解读边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>T 恤与短裤</td>
+<td>从篮中取出、展平、折叠，200 秒内放至右上角衣物堆</td>
+<td>初始布局可变</td>
+</tr>
+<tr>
+<td>多样衣物</td>
+<td>500 秒内正确折叠并堆放</td>
+<td>训练 11 类衣物，量化主要测最难的纽扣衬衫</td>
+</tr>
+<tr>
+<td>定向失败移除</td>
+<td>固定展平橙 T 恤，200 秒内折好且领口朝上</td>
+<td>特意挑选基线易犯错的初态</td>
+</tr>
+<tr>
+<td>双份浓缩咖啡</td>
+<td>200 秒内完成研磨、压粉、锁手柄、接杯、萃取及递送，无关键失误</td>
+<td>不能把多饮品视频当成全部饮品的统一量化结果</td>
+</tr>
+<tr>
+<td>纸箱组装</td>
+<td>600 秒内从纸板完成折箱、贴标和堆放</td>
+<td>超时是多阶段失败的重要来源</td>
+</tr>
+</tbody></table>
+<p>吞吐量是每小时成功完成次数，同时受到速度和成功率影响；成功率是按人工质量标注聚合得到的回合成功比例。高吞吐不等于成功率一定提高，也不等于单次平均时长按同样倍数下降，因此两类指标必须一起看。</p>
+<h3>主结果：完整训练链带来什么收益</h3>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_7.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_7.png" alt="Fig 7" loading="lazy" /></a><figcaption>原图 7：各训练阶段的每小时成功次数，误差条为标准误。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_8.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_8.png" alt="Fig 8" loading="lazy" /></a><figcaption>原图 8：完整成功率及装箱子阶段成功率，误差条为标准误。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<table>
+<thead>
+<tr>
+<th>比较阶段</th>
+<th>能回答的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>π₀.₅ → 监督预训练 π₀.₆</td>
+<td>骨干、数据和条件等基础模型变化，不能归因于部署强化学习</td>
+</tr>
+<tr>
+<td>π₀.₆ → 离线 RL 预训练 π*₀.₆</td>
+<td>通用价值与优势条件预训练的整体收益</td>
+</tr>
+<tr>
+<td>离线 RL 预训练 → 离线 RL + SFT</td>
+<td>高质量任务示范微调的收益</td>
+</tr>
+<tr>
+<td>离线 RL + SFT → 完整 RECAP</td>
+<td>增加真实经验及相应重训练后的收益</td>
+</tr>
+</tbody></table>
+<p><strong>多样折衣与浓缩咖啡的吞吐量，相对离线 RL + SFT 超过两倍，失败率约减少一半。</strong> 这是论文最关键的部署改进主张，而不是把 π₀.₅ 到最终模型的所有增长归到 RL。除多样衣物外，最终主要任务成功率处于 90% 以上区间。简单折衣在 SFT 后成功率已较高，继续学习仍能明显加速，这正说明成功率单指标会漏掉速度收益。</p>
+<p>读图可见，简单折衣最终吞吐约 60 次/小时、浓缩咖啡约 29 次/小时、装箱约 13 次/小时，多样衣物约 8 次/小时；这些是图 7 的近似读数，非原始表格精确值。正文明确陈述的倍数和后文 97% 与这些读图数值应区分。图示包含标准误，但文中未列出一张涵盖全部基线、任务、评估回合数与独立训练种子的完整统计表，不能补造置信区间或显著性结论。</p>
+<h3>多轮真实经验：总体改善不等于每轮单调</h3>
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_9.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_9.png" alt="Fig 9" loading="lazy" /></a><figcaption>原图 9：两轮数据聚合后的吞吐变化；装箱先下降后提升。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<figure class="paper-figure"><a href="/assets/pi-star-06/figure_10.png" target="_blank" rel="noopener"><img src="/assets/pi-star-06/figure_10.png" alt="Fig 10" loading="lazy" /></a><figcaption>原图 10：折衣与装箱子阶段成功率随轮次的变化。 <a href="https://arxiv.org/abs/2511.14759v2">来源：π*₀.₆ 论文 v2</a></figcaption></figure>
+
+<p>简单折衣实验每轮采集约 300 条轨迹，跨四个机器人站点，正文明确只用自主评估数据，不加纠错。两轮总体吞吐增加约 50%，第一轮成功率已超过 90%，第二轮更多体现在速度提升。装箱首轮吞吐下降，第二轮才明显提高，说明经验增加和估值重训练不保证实测性能逐轮单调。</p>
+<p>装箱数据存在来源描述差异。正文 VI-C2 写每轮 <strong>600 次自主尝试 + 360 次带干预尝试</strong>；附录 F 却写每轮 <strong>600 条示范 + 360 条纠错</strong>，使用三台机器人。两处的 600 在数据类型上不同，不能合并成一个已证实的自主比例。图 9/10 的改进可以如实记录，但人类数据成本和自主学习归因需要原始日志才能进一步核清。</p>
+<h3>同数据策略提取：RECAP 对比 AWR 和 PPO</h3>
+<p>论文在 T 恤与短裤任务上让比较方法使用与 RECAP 相同的真实数据，以减少采集质量差异。AWR 与 PPO 从不含优势条件的基础 π₀.₆ 出发，使用同一价值模型提供的优势。PPO 采用单步扩散目标估计似然，并以改写的信赖域约束稳定离线训练，正文报告约束参数 0.01；它不等同于标准在线 PPO。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>图 11 近似吞吐，次/小时</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>离线 RL + SFT</td>
+<td>约 33</td>
+<td>初始任务基线</td>
+</tr>
+<tr>
+<td>RECAP</td>
+<td>约 60</td>
+<td>所测策略提取方法中最高</td>
+</tr>
+<tr>
+<td>AWR</td>
+<td>约 31</td>
+<td>成功率可以较高，但动作较慢</td>
+</tr>
+<tr>
+<td>PPO 变体</td>
+<td>约 22</td>
+<td>小信赖域稳定后仍难明显改善</td>
+</tr>
+</tbody></table>
+<p>这些图示近似数支持本文提取方法在该数据和任务上的实用优势，但不是所有动作模型或在线采集设定下的通用算法排名。比较还包含不同条件化方式，缺少把所有设计因素分别拆开的完整因子消融。</p>
+<blockquote>
+<p><strong>Fig 11 图像占位</strong>
+建议位置：实验证据 / 同数据策略提取：RECAP 对比 AWR 和 PPO
+放置原因：展示相同数据下吞吐和成功率的不同变化。
+当前状态：候选混入另一图，修复后仍裁切纵轴标题，故不插入；见原文第 10 页。
+论文原图编号：Fig 11</p>
+</blockquote>
+<h3>定向失败移除与数据组成核对</h3>
+<p>严格领口向上的橙 T 恤实验最终成功率 <strong>97%</strong>，支持方法能调整一个具体错误习惯。正文 VI-C4 写两轮、每轮 600 条轨迹，并据此称仅靠自主 RL、不加纠错或额外示范即可成功；但附录 F 对同一失败移除消融写的是 <strong>约 1000 条自主轨迹及 280 + 378 条纠错轨迹，跨三台机器人</strong>。这不仅是总数差异，还关系到是否使用纠错，因此不能确定 97% 的收益完全归因于无纠错自主经验。</p>
+<blockquote>
+<p><strong>Fig 12 图像占位</strong>
+建议位置：实验证据 / 定向失败移除与数据组成核对
+放置原因：对照严格成功标准下的行为变化。
+当前状态：修复后仍缺失左侧纵轴完整标注，保留占位；97% 取自正文，见原文第 10 页。
+论文原图编号：Fig 12</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>数据设置</th>
+<th>正文或附录给出的规模</th>
+<th>核对状态</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>通用预训练</td>
+<td>多任务多机器人，数万小时示范及网络数据</td>
+<td>未取得完整公开训练清单</td>
+</tr>
+<tr>
+<td>简单折衣</td>
+<td>每轮约 300 条，四站点，自主采集</td>
+<td>正文与附录方向一致</td>
+</tr>
+<tr>
+<td>多样折衣</td>
+<td>450 条评估轨迹、287 条纠错回合</td>
+<td>附录 F</td>
+</tr>
+<tr>
+<td>咖啡</td>
+<td>单轮，414 条自主、429 条纠错回合</td>
+<td>附录 F</td>
+</tr>
+<tr>
+<td>装箱</td>
+<td>每轮 600 + 360</td>
+<td>600 的自主/示范类型描述冲突</td>
+</tr>
+<tr>
+<td>定向失败移除</td>
+<td>正文每轮 600；附录约 1000 自主及 658 纠错</td>
+<td>类型、数量与无纠错主张冲突</td>
+</tr>
+</tbody></table>
+<p>这些条数不是完整训练成本：回合时长、示范初始规模、人工监护、标注和重置也影响资源需求。项目展示的 13 小时连续咖啡运行、新家庭两小时以上折衣及工厂包装说明部署潜力，但视频与长时间演示不替代带完整统计协议的普适可靠性验证。</p>
+<h3>挑战—模块—证据表</h3>
+<table>
+<thead>
+<tr>
+<th>挑战</th>
+<th>解决它的模块</th>
+<th>支撑实验</th>
+<th>缺少的对照</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>稀疏反馈难评价局部动作</td>
+<td>分布价值函数与短段优势</td>
+<td>图 4、附录图 13 的价值可视化</td>
+<td>系统性价值校准与优势排序误差</td>
+</tr>
+<tr>
+<td>流匹配策略难直接做策略梯度</td>
+<td>二值条件和监督式提取</td>
+<td>图 11 同数据对比</td>
+<td>同起点下完整条件/损失因素消融</td>
+</tr>
+<tr>
+<td>高成功率但速度慢</td>
+<td>负步数奖励与高优势条件</td>
+<td>图 7/8、图 9/10</td>
+<td>等数据等人工预算与阈值敏感性</td>
+</tr>
+<tr>
+<td>特定错误难由示范去除</td>
+<td>数据聚合及质量条件</td>
+<td>图 12 严格成功率</td>
+<td>无纠错采集日志与独立复现</td>
+</tr>
+</tbody></table>
+<h2>深度分析</h2>
+<h3>为什么这仍然是强化学习</h3>
+<p>RECAP 最后的策略优化看起来像监督学习，但其训练条件由奖励和价值判断产生，部署策略又决定下一轮访问哪些状态。策略改进的驱动力来自任务回报，不能因为损失采用交叉熵和流匹配，就把整套方法归为普通行为克隆。相反，它也没有进行世界模型想象或实时在线更新；准确描述是<strong>真实数据采集与迭代离线 RL 的闭环</strong>。</p>
+<p>优势条件有助于保留低质量数据的表征价值，同时避免在执行时直接模仿所有行为。负标签不是负梯度排斥某个动作，而是让模型学会不同质量条件下的行为分布；这种结构把策略提取转成已有大模型训练管线容易承载的任务。代价是最终效果依赖价值和阈值能否正确区分局部进步。</p>
+<h3>混合价值与“保证改进”的距离</h3>
+<p>论文的理论动机给出理想分布条件下的策略改进关系，但实际系统只近似拟合价值与条件策略。数据来自示范、历史策略和纠错，蒙特卡洛价值对应混合行为，既有估计误差也有分布偏差；把连续优势压为一比特还会丢失强弱差异。因此，理论关系不能直接变成每一轮真实部署都不退步的保证，装箱首轮吞吐下降就是经验提醒。</p>
+<p>人工纠错强制为正尤其值得单独检验。它将人类知识快速注入危险或难恢复状态，但也把“专家此刻真的更好”作为先验。正文承认干预质量不一致，与这条规则形成实际张力；更合理的后续实验是比较全正、价值评估和质量分层纠错，而不是默认纠错标签天然无误。</p>
+<h3>与前置 VLA 和世界模型路线的联系</h3>
+<p>相比 π₀.₅，本文保留异构共同训练、高层子任务与连续动作专家的结构，改进来自更大基础模型以及新增的奖励和经验学习阶段。讲解时应先区分基础模型演进和 RECAP 迭代贡献，再讨论吞吐变化，否则容易把架构、数据和强化学习收益混为一谈。</p>
+<p>与通过世界模型反传策略的路线相比，本文价值网络只给出未来回报，不预测下一状态；不存在模型内部的可微物理展开。两者都能利用价值信息，但 RECAP 用真实轨迹打标签后监督训练策略，路径和误差来源不同。</p>
+<h3>最值得复现的部分与尚未给出的信息</h3>
+<p>复现应优先固定基础检查点、数据来源、优势估计跨度和阈值正标签比例，再比较提取方法。当前论文没有完整公开任务级优化器、训练步数、算力预算与所有评估样本数的统一配置表，仅凭文章不能忠实重建全部训练。不能把后续公开仓库的默认参数当作本文已报告设置。</p>
+<p>一个有解释力的研究问题是：在成功率已高但动作较慢的任务上，严格优势阈值究竟选中了“更快的动作”，还是只选中了“更容易的初态”？这需要分层控制初态难度、时长与纠错比例，并联合观察吞吐和成功率。它是从本文机制提出的可检验假设，不是已有实验结论。</p>
+<h2>局限</h2>
+<p>系统仍依赖人类提供回合结果标注、遥操作干预和场景重置。探索主要来自当前策略的随机性与人类纠错，初始模仿策略若连合理尝试都很难产生，现有证据不足以说明该配方能自动突破探索瓶颈。</p>
+<p>训练采取分批采集、离线重训、再部署，并非策略和价值边执行边实时更新。每轮重新从预训练检查点学习可能减少漂移，却也带来重复计算，论文没有完整量化这一代价。</p>
+<p>多样衣物量化聚焦纽扣衬衫，静态双臂是主要迭代平台，不能从若干成功演示推断所有衣物、任务、机器人和新场景均可靠。误差条为标准误不等于已经完成所有基线的多种子验证。</p>
+<p>正文与附录在阈值、装箱数据类型及失败移除纠错来源上存在实质差异。本笔记保留冲突，尤其不把 97% 结果写成已证实的纯自主、无纠错改进。完整复现仍需原始配置和采集日志。（§VII、附录 F。）</p>
+<h2>阅读收获</h2>
+<h3>可迁移</h3>
+<ul>
+<li>将动作质量变成条件输入，可复用现有流匹配监督训练管线；前提是价值模型和混合数据足以区分局部优劣。</li>
+<li>同时追踪吞吐与成功率，适合长程机器人部署；前提是成功判据、时间限制和人工成本明确且一致。</li>
+</ul>
+<h3>下一步</h3>
+<ul>
+<li>统一阈值定义，在同预训练起点和数据下消融优势条件、数据量及纠错比例，检验策略提取的独立作用。</li>
+<li>核对定向失败移除的原始采集日志，并分组复现实验，判断 97% 成绩是否真的无需纠错和额外示范。</li>
+</ul>
+<h2>前置文献</h2>
+<h3>关键前置文献</h3>
+<ul>
+<li>Black 等，2025. π0.5: a Vision-Language-Action Model with Open-World Generalization（通用 VLA 与异构数据基础）</li>
+<li>Frans 等，2025. Diffusion Guidance Is a Controllable Policy Improvement Operator（CFGRL 优势条件与引导前置方法）</li>
+<li>Driess 等，2025. Knowledge Insulating Vision-Language-Action Models: Train Fast, Run Fast, Generalize Better（隔离连续动作专家梯度并共同训练多任务主干）</li>
+<li>Peng 等，2019. Advantage-Weighted Regression: Simple and Scalable Off-Policy Reinforcement Learning（加权监督式策略提取和比较基线）</li>
+</ul>
+<h2>关联论文</h2><ul><li><a href="/papers/pi05/">π0.5：面向开放世界的机器人操作</a></li><li><a href="/papers/daydreamer/">DayDreamer：直接在真实机器人上学习世界模型与行为</a></li><li><a href="/papers/supermimic/">SuperMimic：用一个可微世界模型扩展人形机器人全身控制</a></li><li><a href="/papers/world-model-four-routes/">世界模型四条路线：从内部模拟到机器人行动</a></li></ul></div></main><script src="/assets/app.js?v=research-notes" defer></script></html>
