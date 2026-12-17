@@ -1,0 +1,418 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="以简洁的 Markdown 论文卡片记录核心方法，快速复习与关联思考。"><title>Fast-RUA｜实时机器人智能体的后训练 · 🌰小站</title><link rel="stylesheet" href="/assets/style.css?v=research-notes"><link rel="stylesheet" href="/assets/katex/katex.min.css"><header><a href="/">🌰小站</a><button id="theme" aria-label="切换深色模式">深色模式</button></header><main><div class="note"><a href="/">HOME</a><h1>Fast-RUA｜实时机器人智能体的后训练</h1><p class="summary">把空间测量交给三维工具，用简短示范和仿真强化学习训练本地模型，让模型在一秒内生成下一轮工具调用。</p><h2>核心信息</h2>
+<ul>
+<li>标题: Fast-RUA: Post-Training a Real-Time Robot-Use Agent</li>
+<li>标题翻译: Fast-RUA：实时机器人智能体的后训练</li>
+<li>作者: RobotEra RUA Team（项目负责人 Yanjiang Guo，核心贡献者 Yanjiang Guo、Haodong Yan、Zhide Zhong）</li>
+<li>机构: RobotEra</li>
+<li>发表时间: 2026-12-03（v1 提交）</li>
+<li>发表渠道: arXiv 预印本（cs.RO）</li>
+<li>arXiv: 2612.06021v1</li>
+<li>论文链接: <a href="https://arxiv.org/html/2612.06021v1">原文</a> · <a href="https://arxiv.org/pdf/2612.06021v1">PDF</a></li>
+<li>代码 / 项目: <a href="https://github.com/roboterax/Fast-RUA">代码仓库</a> · <a href="https://roboterax.github.io/Fast-RUA">项目主页</a></li>
+<li>论文类型: 方法</li>
+</ul>
+<p>图表均引自 <a href="https://arxiv.org/pdf/2612.06021v1">RobotEra RUA Team 的论文原文（v1）</a>，图注和分析为中文解读。</p>
+<h2>原文摘要翻译</h2>
+<p>机器人操作智能体（RUA）已展现出很强的操作能力，但实际部署仍面临两大障碍。优异表现往往依赖前沿闭源模型，而高推理延迟可能让单项任务耗时数十分钟。作为迈向本地实时部署的初步尝试，我们提出基于开源模型的智能体 Fast-RUA。</p>
+<p>我们做了两项关键设计。首先，前沿模型常常花大量精力进行空间推理和计算，包括处理相机内外参及几何关系。为减轻这一负担，我们让模型直接调用专用三维感知工具。其次，推理虽对性能至关重要，冗长的推理过程却会显著增加延迟。我们先用推理简洁的专家轨迹对 Qwen 模型进行监督微调（SFT），再在仿真环境中开展强化学习（RL），教模型简洁地推理。</p>
+<p>工具执行环境与简短专家轨迹共同缩短了交互采样过程，加快了强化学习训练，也让智能体能在一秒内生成工具调用。在 LIBERO 上，Fast-RUA 经过约 10 小时、30 次强化学习更新，学习曲线达到 88.76%，高于 <code>GPT-6 Astra</code> 的 80.6% 参考值。在留出的 RoboLab 基准上，基座模型成功率为 20.0%。在相同条件下配对评测时，LIBERO 强化学习将监督微调后的零样本成功率从 42.1% 提高到 50.8%。Fast-RUA 还能在现实中的长程任务上直接实时运行。</p>
+<h2>创新点</h2>
+<ul>
+<li><strong>把几何计算移出语言生成过程。</strong> 模型选择测量对象和时机，三维工具返回能直接传给运动函数的结果。仿真与真机使用相同的调用方式，减少了部署时需要改写的决策逻辑。</li>
+<li><strong>在训练开始时就教会模型简短行动。</strong> 机器人示范只保留简短说明和可执行代码，视觉问答仍保留长推理。模型可以针对不同任务学习不同的输出长度。</li>
+<li><strong>用自己的操作结果继续训练。</strong> 模仿阶段只见过成功示范，在线阶段则比较相同初态下的成功与失败。论文用消融检验了这套组合相对直接强化学习和长度惩罚的收益。</li>
+</ul>
+<h2>一句话总结</h2>
+<p>Fast-RUA 让专用工具负责测量，让模型学习何时调用工具，再通过仿真试错改进决策，在单轮决策耗时低于一秒的同时，把五项真机任务的总成功率从 18% 提高到 70%。</p>
+<h2>背景与问题</h2>
+<h3>图 1｜一次决策要多快，才能让整段操作可用？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_1.png"><img src="/assets/fast-rua/figure_1.png" alt="图 1　从仿真后训练到真机操作。下排并列展示学习曲线、资源开销、问答能力和留出任务成功率。" loading="lazy"></a><figcaption>图 1　从仿真后训练到真机操作。下排并列展示学习曲线、资源开销、问答能力和留出任务成功率。</figcaption></figure>
+
+<p><strong>目的。</strong> 桌面任务往往要反复观察、移动、检查。即使机械臂本身足够快，模型每轮停顿十几秒，等待也会逐轮累积。作者想在本地运行一个能看图、理解指令并发出动作的视觉语言模型，同时降低训练和部署的时间开销。</p>
+<p><strong>方法。</strong> 图上半部从左到右展示仿真训练与真机部署，下半部把训练成功率、计算成本、响应时间、通用问答和跨任务表现放在一起。它汇总了后文的多组实验，各指标使用不同的评测对象和分母。</p>
+<p><strong>结果。</strong> 左下方的 88.76% 来自 LIBERO 训练曲线，最右侧的 50.8% 来自留出的 RoboLab 任务。上方汉诺塔约需 200 秒，和左下方单次响应不足一秒可以同时成立。</p>
+<p><strong>结论。</strong> 本文的“实时”指从提交观测到收到完整工具调用的时间。机械臂运动、相机刷新、工具执行和来回交互都会影响总耗时。要判断任务效率，还需要完整任务的计时分布。</p>
+<h2>现有方法的局限</h2>
+<ul>
+<li><strong>依赖远程模型时，等待会累积。</strong> 预先生成整套控制代码能减少运行时调用，但任务或布局改变后，专用程序可能需要重写。</li>
+<li><strong>直接降低推理预算会损失能力。</strong> 论文引用的 PEAR 是让开放模型在仿真中直接强化学习的基线。它在 LIBERO 上降低测试时推理强度后，成功率从 74.4% 降到 21.9%（第 1 节）。原有策略已经依赖长推理。</li>
+<li><strong>奖励短回复只约束长度。</strong> 它没有示范哪些计算可以交给工具，也没有告诉模型何时该重新拍照。图 5 检验了这种做法的训练代价。</li>
+</ul>
+<h2>核心思路与挑战</h2>
+<p><strong>缩短决策的关键在于保留必要的信息。</strong> 以抓碗为例，模型需要知道碗的位置、候选抓取姿态是否可达、夹爪是否夹住物体。把这些判断写成测量与条件分支，就能在很短的调用里保留失败检查。第 4.3 节的实例中，夹爪报告抓稳后机械臂才抬起，随后智能体请求新画面。</p>
+<p>这带来三个训练问题。跨轮测量值要能复用，也要能在物体移动后更新。短机器人示范可能削弱其他任务上的长推理能力。只模仿成功轨迹，又很少见到自己犯错后会进入的状态。作者分别采用持久会话、视觉问答混合训练和在线交互来处理。</p>
+<h2>方法</h2>
+<h3>方法流程</h3>
+<p>采集示范 → 监督微调 → 在线优化 → 真机部署</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>输入</th>
+<th>做什么</th>
+<th>输出</th>
+<th>本文新做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>采集示范</td>
+<td>仿真任务与图像</td>
+<td>调用三维工具并筛选成功轨迹</td>
+<td>逐轮训练对</td>
+<td>是，同一接口采集简短示范</td>
+</tr>
+<tr>
+<td>监督微调</td>
+<td>示范与视觉问答</td>
+<td>按来源等权训练</td>
+<td>初始策略</td>
+<td>是，分任务设置推理模式</td>
+</tr>
+<tr>
+<td>在线优化</td>
+<td>相同初态的八次尝试</td>
+<td>比较组内成败</td>
+<td>更新后的策略</td>
+<td>否，沿用组相对优化</td>
+</tr>
+<tr>
+<td>真机部署</td>
+<td>相机与执行反馈</td>
+<td>本地生成代码并执行</td>
+<td>下一轮观测</td>
+<td>否，复用仿真接口</td>
+</tr>
+</tbody></table>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_3.png"><img src="/assets/fast-rua/figure_3.png" alt="图 3　从左至右依次为算式积木示范、两阶段后训练和真机书写。" loading="lazy"></a><figcaption>图 3　从左至右依次为算式积木示范、两阶段后训练和真机书写。</figcaption></figure>
+
+<h3>图 3｜怎样把一次成功演示变成训练样本？</h3>
+<p><strong>目的。</strong> 图 3 解释了模型从哪里学会简短调用，以及仿真经验如何用于不同的真实任务。左右两端是两个例子，不能据此计算迁移成功率。</p>
+<p><strong>方法。</strong> 左图要求补全  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>9</mn><mo>−</mo><mn>2</mn><mo>=</mo><mn>7</mn></mrow><annotation encoding="application/x-tex">9-2=7</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">9</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">2</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">7</span></span></span></span> 。专家先测量数字块和空位，靠近后用保存的估计重新测量，再根据运动结果开合夹爪。中图把每轮历史配上专家回复，随后让学生模型自己尝试。右图的真机通过彩色与深度相机（RGB-D）接收观测，用同一组函数发出机械臂和夹爪指令。</p>
+<p><strong>结果。</strong> 作者让教师模型 GPT-6 Astra 在 RoboDojo、LIBERO-PRO、RoboTwin 2.0 和 RoboCasa 中采集示范。用仿真器的最终判定离线筛选成功轨迹，并从输入中去掉判定，得到 306 种任务设置、2,793 条轨迹、33,932 个监督决策步。平均每条约 12.15 步，同一轨迹的各步共享历史。</p>
+<p><strong>结论。</strong> 监督单位是给定历史后的一轮回复。真机写数字与仿真搬积木共享测量、定位和执行的接口，动作本身不同。第 3.1 节文字提到数字 6，图中算式、变量名和图注均指向 7，此处按图解读。</p>
+<h3>图 2｜一轮回复如何改变下一轮的输入？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_2.png"><img src="/assets/fast-rua/figure_2.png" alt="图 2　虚线将本轮工具调用和执行结果连接到下一轮输入，黑色块表示受监督的输出。" loading="lazy"></a><figcaption>图 2　虚线将本轮工具调用和执行结果连接到下一轮输入，黑色块表示受监督的输出。</figcaption></figure>
+
+<p><strong>目的。</strong> 这张交互示意图解释了为什么短回复仍能完成多步操作。读图时要分清模型生成的动作、环境返回的证据以及会话中保存的变量。</p>
+<p><strong>方法。</strong> 每个任务回合新建一个 Python 会话。模型依据历史  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">H_k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0813em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>  生成回复  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>a</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">a_k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> ，其中可以包含多次调用。 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">S_k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>  同时包括机器人状态与会话状态，执行器按序运行代码，把结果  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>o</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">o_{k+1}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6389em;vertical-align:-0.2083em;"></span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span></span></span></span>  送回下一轮。原文式（1）写作</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mtable rowspacing="0.25em" columnalign="right left" columnspacing="0em"><mtr><mtd><mstyle scriptlevel="0" displaystyle="true"><msub><mi>a</mi><mi>k</mi></msub></mstyle></mtd><mtd><mstyle scriptlevel="0" displaystyle="true"><mrow><mrow></mrow><mo>∼</mo><msub><mi>p</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><mo>⋅</mo><mo>∣</mo><msub><mi>H</mi><mi>k</mi></msub><mo stretchy="false">)</mo><mo separator="true">,</mo></mrow></mstyle></mtd></mtr><mtr><mtd><mstyle scriptlevel="0" displaystyle="true"><mrow><mo stretchy="false">(</mo><msub><mi>S</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><msub><mi>o</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo></mrow></mstyle></mtd><mtd><mstyle scriptlevel="0" displaystyle="true"><mrow><mrow></mrow><mo>←</mo><mrow><mi mathvariant="normal">E</mi><mi mathvariant="normal">x</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">c</mi></mrow><mo stretchy="false">(</mo><msub><mi>S</mi><mi>k</mi></msub><mo separator="true">,</mo><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false">(</mo><msub><mi>a</mi><mi>k</mi></msub><mo stretchy="false">)</mo><mo stretchy="false">)</mo><mo separator="true">,</mo></mrow></mstyle></mtd></mtr><mtr><mtd><mstyle scriptlevel="0" displaystyle="true"><msub><mi>H</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub></mstyle></mtd><mtd><mstyle scriptlevel="0" displaystyle="true"><mrow><mrow></mrow><mo>=</mo><mrow><mi mathvariant="normal">U</mi><mi mathvariant="normal">p</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi></mrow><mo stretchy="false">(</mo><msub><mi>H</mi><mi>k</mi></msub><mo separator="true">,</mo><msub><mi>a</mi><mi>k</mi></msub><mo separator="true">,</mo><msub><mi>o</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow></mstyle></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{aligned}
+a_k &amp;\sim p_\theta(\cdot\mid H_k),\\
+(S_{k+1},o_{k+1}) &amp;\leftarrow \mathrm{Exec}(S_k,\mathrm{calls}(a_k)),\\
+H_{k+1}&amp;=\mathrm{Update}(H_k,a_k,o_{k+1}).
+\end{aligned}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:4.2em;vertical-align:-1.85em;"></span><span class="mord"><span class="mtable"><span class="col-align-r"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:2.35em;"><span style="top:-4.51em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.01em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span></span></span><span style="top:-1.51em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0813em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.85em;"><span></span></span></span></span></span><span class="col-align-l"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:2.35em;"><span style="top:-4.51em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∼</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord">⋅</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0813em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span></span></span><span style="top:-3.01em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">←</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathrm">Exec</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">calls</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">))</span><span class="mpunct">,</span></span></span><span style="top:-1.51em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord"><span class="mord mathrm">Update</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0813em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">o</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.85em;"><span></span></span></span></span></span></span></span></span></span></span></span>
+<p><strong>结果。</strong> 图中的黑色调用块是监督目标，上一轮打印值、异常或新图像会作为下轮输入。<code>robot.find</code> 根据描述或像素返回候选物体区域，<code>robot.measure</code> 用深度点或轮廓与相机几何估计中心和尺寸。变量跨轮保留，回复与反馈按顺序追加，模型可复用前文的注意力键值缓存。</p>
+<p><strong>结论。</strong> 模型靠执行反馈更新判断，代码变量则保留可复用的数值。采集示范时若图像超出预算，系统保留初始视图，把较早的后续图像换成文字占位，调用和文本结果仍可用。图 2 没有单独测量缓存节省了多少时间，也没有保证旧坐标一直有效。</p>
+<h3>两类监督为什么要分别求平均？</h3>
+<p><strong>同样数量的样本可能贡献很不一样的训练权重。</strong> 机器人样本关闭专门的思考模式，只监督空思考块之后的简短说明和代码。视觉问答（VQA）样本来自 FineVision 和 LLaVA-OneVision-1.5，由基座开启思考后生成推理和答案，覆盖空间关系、示意图与图表阅读。</p>
+<p>作者等量抽取两类样本，再按来源分别平均目标词元的损失。词元是模型每次生成的文本单位。式（2）中， <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>T</mi><mi>s</mi></msub></mrow><annotation encoding="application/x-tex">T_s</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">s</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>  是来源  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span></span></span></span>  的目标词元位置， <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">h_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">h</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>  包含输入和此前生成的内容。</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi mathvariant="script">L</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">F</mi><mi mathvariant="normal">T</mi></mrow></msub><mo>=</mo><mo>−</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><munder><mo>∑</mo><mrow><mi>s</mi><mo>∈</mo><mo stretchy="false">{</mo><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">b</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">t</mi></mrow><mo separator="true">,</mo><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">Q</mi><mi mathvariant="normal">A</mi></mrow><mo stretchy="false">}</mo></mrow></munder><mfrac><mn>1</mn><mrow><mi mathvariant="normal">∣</mi><msub><mi>T</mi><mi>s</mi></msub><mi mathvariant="normal">∣</mi></mrow></mfrac><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><msub><mi>T</mi><mi>s</mi></msub></mrow></munder><mi>log</mi><mo>⁡</mo><msub><mi>p</mi><mi>θ</mi></msub><mo stretchy="false">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">\mathcal L_{\mathrm{SFT}}=-\frac12
+\sum_{s\in\{\mathrm{robot},\mathrm{VQA}\}}
+\frac{1}{|T_s|}\sum_{t\in T_s}\log p_\theta(y_t\mid h_t).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathcal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">SFT</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.8374em;vertical-align:-1.516em;"></span><span class="mord">−</span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">2</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.809em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">s</span><span class="mrel mtight">∈</span><span class="mopen mtight">{</span><span class="mord mtight"><span class="mord mathrm mtight">robot</span></span><span class="mpunct mtight">,</span><span class="mord mtight"><span class="mord mathrm mtight">VQA</span></span><span class="mclose mtight">}</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.516em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">∣</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">s</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord">∣</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.936em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8557em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mrel mtight">∈</span><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.1389em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1645em;"><span style="top:-2.357em;margin-left:-0.1389em;margin-right:0.0714em;"><span class="pstrut" style="height:2.5em;"></span><span class="katex-sizing reset-size3 size1 mtight"><span class="mord mathnormal mtight">s</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.143em;"><span></span></span></span></span></span></span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.3944em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop">lo<span style="margin-right:0.0139em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">h</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span>
+<p>例如，若问答目标词元数是机器人目标的四倍，直接混合求平均会给问答分配八成权重。式（2）让两类各占一半。这解释了训练目标如何平衡，是否真正减少遗忘仍需看表 1。</p>
+<h3>只有最终成败，怎样学习中间动作？</h3>
+<p><strong>作者用同一初态下的其他尝试作为参照。</strong> 在 LIBERO 的四个任务套件中，每组从同一任务和初态采样八条完整轨迹。成功奖励为 1，失败为 0。只有成败混合的组参与更新，八次全成功的初态之后会降低采样频率。</p>
+<p>组相对策略优化（GRPO）用组内平均奖励  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover accent="true"><mi>R</mi><mo>ˉ</mo></mover><mi>g</mi></msub></mrow><annotation encoding="application/x-tex">\bar R_g</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.1062em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8201em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0077em;">R</span></span><span style="top:-3.2523em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1667em;"><span class="mord">ˉ</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0077em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">g</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span>  和样本标准差  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>σ</mi><mi>g</mi></msub></mrow><annotation encoding="application/x-tex">\sigma_g</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7167em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">σ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">g</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span>  衡量一次尝试相对同组的表现。式（3）给出词元级优势，即训练时鼓励或抑制该次输出的相对信号。</p>
+<span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>A</mi><mrow><mi>i</mi><mo separator="true">,</mo><mi>t</mi></mrow></msub><mo>=</mo><msub><mi>m</mi><mrow><mi>i</mi><mo separator="true">,</mo><mi>t</mi></mrow></msub><mfrac><mrow><msub><mi>R</mi><mi>i</mi></msub><mo>−</mo><msub><mover accent="true"><mi>R</mi><mo>ˉ</mo></mover><mi>g</mi></msub></mrow><mrow><msub><mi>σ</mi><mi>g</mi></msub><mo>+</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup></mrow></mfrac><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">A_{i,t}=m_{i,t}\frac{R_i-\bar R_g}{\sigma_g+10^{-6}}.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">A</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight">t</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.4692em;vertical-align:-0.9721em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight">t</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4971em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">σ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">g</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7401em;"><span style="top:-2.989em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">6</span></span></span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal" style="margin-right:0.0077em;">R</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0077em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8201em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0077em;">R</span></span><span style="top:-3.2523em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1667em;"><span class="mord">ˉ</span></span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0077em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0359em;">g</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.9721em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mord">.</span></span></span></span></span>
+<p>若八次中两次成功，均值为 0.25，样本标准差约为 0.463。按公式计算，成功轨迹的策略词元约得  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>+</mo><mn>1.62</mn></mrow><annotation encoding="application/x-tex">+1.62</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">+</span><span class="mord">1.62</span></span></span></span> ，失败轨迹约得  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>−</mo><mn>0.54</mn></mrow><annotation encoding="application/x-tex">-0.54</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">−</span><span class="mord">0.54</span></span></span></span> 。工具输出与相机观测的掩码  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>m</mi><mrow><mi>i</mi><mo separator="true">,</mo><mi>t</mi></mrow></msub><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">m_{i,t}=0</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7167em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight">t</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span> ，只提供上下文。同一轨迹中各轮生成内容共享优势，因此一次末端滑落也可能让早先正确的定位动作收到负信号。</p>
+<h2>实验证据</h2>
+<h3>图 4｜学会的是固定布局，还是能跨任务使用的操作方式？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_4.png"><img src="/assets/fast-rua/figure_4.png" alt="图 4　同域抓取、跨基准迁移与模型规模对照。斜纹柱对应两个较小的模型。" loading="lazy"></a><figcaption>图 4　同域抓取、跨基准迁移与模型规模对照。斜纹柱对应两个较小的模型。</figcaption></figure>
+
+<p><strong>目的。</strong> 三个面板依次考察熟悉任务换布局、切换到未参与训练的基准，以及模型规模和训练阶段对成功率的影响。三者要求的泛化程度不同。</p>
+<p><strong>方法。</strong> 图 4a 在 RoboDojo 的双臂抓取任务中更换初始布局。图 4b、4c 使用未参与监督和强化训练的 RoboLab-120。监督与强化两个检查点使用相同的 120 项任务、默认布局、每项两个随机种子，保持提示、感知工具和解码设置一致。零样本指评测前未在目标基准上训练。</p>
+<p><strong>结果。</strong> 图 4a 中，监督微调模型在 50 个布局中成功 45 次，其中未见布局成功 36/40，两者都是 90.0%。后者是前者的子集。PEAR 报告的 71.2% 来自在两个 RoboDojo 任务上强化训练后的模型，训练数据不同。</p>
+<p>图 4b、4c 中，最有解释力的是同一 270 亿参数基座（27B）逐步加入训练阶段的比较。以下差值按图中显示的百分数计算。</p>
+<table>
+<thead>
+<tr>
+<th>RoboLab 配置</th>
+<th align="right">成功率</th>
+<th>对照含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Qwen3.8-27B，无本文工具环境</td>
+<td align="right">5.4%</td>
+<td>原始参照</td>
+</tr>
+<tr>
+<td>同一基座，加工具环境</td>
+<td align="right">20.0%</td>
+<td>整套接口对应增加 14.6 个百分点</td>
+</tr>
+<tr>
+<td>加工具与监督微调</td>
+<td align="right">42.1%</td>
+<td>比有工具的基座高 22.1 个百分点</td>
+</tr>
+<tr>
+<td>加工具后直接强化学习</td>
+<td align="right">45.0%</td>
+<td>跳过监督阶段</td>
+</tr>
+<tr>
+<td>监督微调后再强化学习</td>
+<td align="right">50.8%</td>
+<td>比仅监督高 8.7 个百分点，比直接强化高 5.8 个百分点</td>
+</tr>
+</tbody></table>
+<p>图 4b 还给出了外部方法的参照。PEAR 的训练范围会明显改变基线，因此引用其成绩时要写明版本。</p>
+<table>
+<thead>
+<tr>
+<th>外部方法</th>
+<th align="right">RoboLab 成功率</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>π</mi><mn>0.5</mn></msub></mrow><annotation encoding="application/x-tex">\pi_{0.5}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">0.5</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span></td>
+<td align="right">28.0%</td>
+</tr>
+<tr>
+<td>Cosmos3-Nano-Policy</td>
+<td align="right">36.8%</td>
+</tr>
+<tr>
+<td>PEAR，仅 LIBERO</td>
+<td align="right">22.1%</td>
+</tr>
+<tr>
+<td>PEAR，LIBERO 与 RoboDojo</td>
+<td align="right">37.3%</td>
+</tr>
+</tbody></table>
+<p>图 4c 的规模比较使用相同监督数据并关闭思考模式。Qwen3.5 的 4B、9B 模型分别达到 18.3%、30.8%，Qwen3.8 的 27B 模型达到 42.1%。最大模型也更换了基座版本，不能把全部差距解释为参数量效应。</p>
+<p><strong>结论。</strong> 同一留出任务上，强化学习在监督阶段之上仍带来收益。判断这 8.7 个百分点是否稳定，还需逐任务配对结果和多次训练的波动。240 次尝试包含同一任务的重复测量，不能当作 240 个独立任务。</p>
+<p><strong>基线与稳定性。</strong> PEAR 和排行榜方法是有竞争力的外部基线。外部成绩取自已有论文及排行榜，调参预算和硬件条件能否对齐尚不明确。图中仅给出点估计，缺少跨独立训练种子的误差条和显著性检验。改变评测初态能检验布局敏感性，无法替代从头重复训练。</p>
+<h3>图 5｜让模型少写一些，能省下同样多的训练成本吗？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_5.png"><img src="/assets/fast-rua/figure_5.png" alt="图 5　黄色代表完整方案。左侧比较训练成功率，中间比较回复长度，右侧是卡时和单轮延迟。" loading="lazy"></a><figcaption>图 5　黄色代表完整方案。左侧比较训练成功率，中间比较回复长度，右侧是卡时和单轮延迟。</figcaption></figure>
+
+<p><strong>目的。</strong> 图 5 把训练进度、每轮生成量、计算开销和响应延迟放在一起，区分两条节省成本的途径。一条是减少每次采样的生成量，另一条是减少收敛所需的更新次数。</p>
+<p><strong>方法。</strong> 作者将高推理强度的 PEAR 与加入工具、再加长度惩罚、改用简短示范初始化的配置比较。长度惩罚只作用于超过 400 个词元的回复，超出部分在 1,200 个词元以内线性加重。图 5b 纵轴为对数刻度，等距离代表相同倍数的变化。</p>
+<p><strong>结果。</strong> 下表按图 5b–d 汇总。卡时表示一张图形处理器运行一小时，图中预算和延迟都是近似量。</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th align="right">平均词元数</th>
+<th align="right">收敛更新次数</th>
+<th align="right">强化学习卡时</th>
+<th align="right">单轮延迟</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>PEAR，高推理强度</td>
+<td align="right">4,670</td>
+<td align="right">图示至 225 步</td>
+<td align="right">20,000</td>
+<td align="right">14.6 秒</td>
+</tr>
+<tr>
+<td>加三维工具</td>
+<td align="right">4,574</td>
+<td align="right">50</td>
+<td align="right">3,200</td>
+<td align="right">14.0 秒</td>
+</tr>
+<tr>
+<td>加工具和长度惩罚</td>
+<td align="right">164</td>
+<td align="right">80</td>
+<td align="right">1,700</td>
+<td align="right">约 1 秒</td>
+</tr>
+<tr>
+<td>Fast-RUA</td>
+<td align="right">106</td>
+<td align="right">30</td>
+<td align="right">650</td>
+<td align="right">约 1 秒，正文称低于 1 秒</td>
+</tr>
+</tbody></table>
+<p><strong>图 5a 看起点和进度。</strong> 第 4.3 节报告，加入工具后，直接强化学习在第 30 次更新时已接近 65%，原接口仍不足 20%。Fast-RUA 此时达到 88.76%，超过图中 GPT-6 Astra 的 80.6% 参考线和 PEAR 报告的 74.4%。这条曲线衡量训练过程，不能据此推断在所有未见任务上都优于闭源模型。</p>
+<p><strong>图 5b–d 看成本来源。</strong> 只加工具时，回复仍有数千词元。增加长度惩罚后，单轮延迟接近 Fast-RUA，但需要 80 次更新。相对这个更接近的低延迟方案，Fast-RUA 的强化学习卡时约为其 38%（650/1,700）。这比只和原始长推理基线比较更能说明初始化的重要性。</p>
+<p><strong>结论。</strong> 训练前示范怎样简洁行动，兼顾了短回复和较少更新。论文所说的约 30 倍来自图 5 的  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>20,000</mn><mi mathvariant="normal">/</mi><mn>650</mn><mo>≈</mo><mn>30.8</mn></mrow><annotation encoding="application/x-tex">20{,}000/650\approx30.8</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">20</span><span class="mord"><span class="mpunct">,</span></span><span class="mord">000/650</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">30.8</span></span></span></span> 。引言另引 PEAR 完整运行约 30,000 个 H100 等效卡时，两种口径不能混用。教师采样、监督训练以及不同硬件的成本没有统一计入这项比值。</p>
+<h3>表 1｜简短行动会牺牲通用视觉推理吗？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/table_1.png"><img src="/assets/fast-rua/table_1.png" alt="表 1　三套通用多模态问答基准的准确率，模型版本以第 4.2 节说明为准。" loading="lazy"></a><figcaption>表 1　三套通用多模态问答基准的准确率，模型版本以第 4.2 节说明为准。</figcaption></figure>
+
+<p><strong>目的与方法。</strong> 作者用三套多模态问答题检查能力保留程度。MMMU 侧重跨学科理解，RealWorldQA 关注现实图像，ERQA 关注具身推理。表中为准确率，末列为按原表重算的百分点差。</p>
+<table>
+<thead>
+<tr>
+<th>基准</th>
+<th align="right">基座</th>
+<th align="right">PEAR</th>
+<th align="right">Fast-RUA</th>
+<th align="right">相对基座</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MMMU 验证集</td>
+<td align="right">80.70%</td>
+<td align="right">81.00%</td>
+<td align="right">80.78%</td>
+<td align="right">+0.08</td>
+</tr>
+<tr>
+<td>RealWorldQA</td>
+<td align="right">84.10%</td>
+<td align="right">83.70%</td>
+<td align="right">81.83%</td>
+<td align="right">−2.27</td>
+</tr>
+<tr>
+<td>ERQA</td>
+<td align="right">68.50%</td>
+<td align="right">66.50%</td>
+<td align="right">64.25%</td>
+<td align="right">−4.25</td>
+</tr>
+</tbody></table>
+<p><strong>结果与结论。</strong> 保留程度因任务而异。第 4.1 节笼统描述下降不足 3%，但 ERQA 单项下降 4.25 个百分点。若对三项等权平均，降幅约为 2.15 个百分点，原文没有明确指定这种汇总方式。</p>
+<blockquote>
+<p><strong>表 1 的模型版本有歧义</strong></p>
+<p>表注写了监督微调加强化学习，第 4.2 节却明确说评估的是单独的监督微调检查点。本笔记按正文解释。缺少最终策略的明确复测，也缺少去掉视觉问答混训的对照，因此无法估计混训独立挽回了多少能力。</p>
+</blockquote>
+<h3>图 6 与表 2｜仿真习得的策略能否直接操纵真机？</h3>
+<figure class="paper-figure"><a href="/assets/fast-rua/figure_6.png"><img src="/assets/fast-rua/figure_6.png" alt="图 6　上方两项为定性展示，下方五项对应表 2 的重复试验。" loading="lazy"></a><figcaption>图 6　上方两项为定性展示，下方五项对应表 2 的重复试验。</figcaption></figure>
+
+<p><strong>目的。</strong> 图 6 检验同一套工具能否把仿真中学到的决策迁移到真实机械臂。A、B 展示能力的范围，C–G 才有重复试验和基座对照。</p>
+<p><strong>方法。</strong> 作者在 Franka Research 3 机械臂上使用外部和腕部两台彩色深度相机。两种模型共用相同的三维感知与控制接口，均未在这些真机任务上微调。读图时先看动作顺序，再查表 2 的重复试验。</p>
+<p><strong>A｜手写方程。</strong> 模型读出  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msqrt><mi>x</mi></msqrt><mo>+</mo><mn>1</mn><mo>=</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">\sqrt{x}+1=3</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.04em;vertical-align:-0.2397em;"></span><span class="mord sqrt"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8003em;"><span class="svg-align" style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord" style="padding-left:0.833em;"><span class="mord mathnormal">x</span></span></span><span style="top:-2.7603em;"><span class="pstrut" style="height:3em;"></span><span class="hide-tail" style="min-width:0.853em;height:1.08em;"><svg xmlns="http://www.w3.org/2000/svg" width="400em" height="1.08em" viewBox="0 0 400000 1080" preserveAspectRatio="xMinYMin slice"><path d="M95,702
+c-2.7,0,-7.17,-2.7,-13.5,-8c-5.8,-5.3,-9.5,-10,-9.5,-14
+c0,-2,0.3,-3.3,1,-4c1.3,-2.7,23.83,-20.7,67.5,-54
+c44.2,-33.3,65.8,-50.3,66.5,-51c1.3,-1.3,3,-2,5,-2c4.7,0,8.7,3.3,12,10
+s173,378,173,378c0.7,0,35.3,-71,104,-213c68.7,-142,137.5,-285,206.5,-429
+c69,-144,104.5,-217.7,106.5,-221
+l0 -0
+c5.3,-9.3,12,-14,20,-14
+H400000v40H845.2724
+s-225.272,467,-225.272,467s-235,486,-235,486c-2.7,4.7,-9,7,-19,7
+c-6,0,-10,-1,-12,-3s-194,-422,-194,-422s-65,47,-65,47z
+M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2397em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">3</span></span></span></span> ，求得  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">x=4</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">4</span></span></span></span> ，以等号为参照建立局部书写坐标系，再生成连续笔画。图中第三轮代码把数学答案转成落笔位置。这次演示显示模型能把离散的符号推理接到连续运动上，无法给出不同字迹、笔压或板面倾角下的成功率。</p>
+<p><strong>B｜三盘汉诺塔。</strong> 从左至右逐行看，第一帧是初态，其后七帧对应七次移动。智能体把圆盘从后柱移到前柱，全程约 3.5 分钟。三盘的最少移动数为  <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mn>2</mn><mn>3</mn></msup><mo>−</mo><mn>1</mn><mo>=</mo><mn>7</mn></mrow><annotation encoding="application/x-tex">2^3-1=7</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8974em;vertical-align:-0.0833em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">3</span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">7</span></span></span></span> ，因此该次序列在移动步数上最优。总时长还包含抓取和套柱，不能当作推理耗时。</p>
+<figure class="paper-figure"><a href="/assets/fast-rua/table_2.png"><img src="/assets/fast-rua/table_2.png" alt="表 2　真机任务的零样本成功率，每个模型在每项任务上各尝试十次。" loading="lazy"></a><figcaption>表 2　真机任务的零样本成功率，每个模型在每项任务上各尝试十次。</figcaption></figure>
+
+<p><strong>C–G｜定量结果。</strong> 每个模型每项各做 10 次。下表把百分比换成成功次数，便于判断每项差异实际涉及几次操作。</p>
+<table>
+<thead>
+<tr>
+<th>面板与任务</th>
+<th>需要完成的关键动作</th>
+<th align="right">基座加工具</th>
+<th align="right">Fast-RUA</th>
+<th align="right">多成功</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>C 同色抽屉</td>
+<td>按颜色放块并关抽屉</td>
+<td align="right">0/10</td>
+<td align="right">5/10</td>
+<td align="right">5 次</td>
+</tr>
+<tr>
+<td>D 试管分类</td>
+<td>看管盖颜色分装到两个盒中</td>
+<td align="right">3/10</td>
+<td align="right">8/10</td>
+<td align="right">5 次</td>
+</tr>
+<tr>
+<td>E 放笔入杯</td>
+<td>抓起笔并对准杯口释放</td>
+<td align="right">2/10</td>
+<td align="right">7/10</td>
+<td align="right">5 次</td>
+</tr>
+<tr>
+<td>F 递送小树</td>
+<td>直立递出并让人接住底座</td>
+<td align="right">3/10</td>
+<td align="right">7/10</td>
+<td align="right">4 次</td>
+</tr>
+<tr>
+<td>G 算式积木</td>
+<td>选择正确数字块补全等式</td>
+<td align="right">1/10</td>
+<td align="right">8/10</td>
+<td align="right">7 次</td>
+</tr>
+<tr>
+<td>合计</td>
+<td>五项等权</td>
+<td align="right">9/50</td>
+<td align="right">35/50</td>
+<td align="right">26 次</td>
+</tr>
+</tbody></table>
+<p><strong>结论。</strong> 在同一套工具下，后训练模型在五项任务上均有提升，总成功率增加 52 个百分点。抽屉任务仍有一半失败。表格没有逐次失败原因，不能仅凭这五次失败断言瓶颈是定位、碰撞还是规划。每项多成功一次就会改变 10 个百分点，任务间的小差距不宜过度解释。</p>
+<h3>哪些对照最能支持作者的解释？</h3>
+<table>
+<thead>
+<tr>
+<th>挑战</th>
+<th>解决它的模块</th>
+<th>支撑实验</th>
+<th>缺少的对照</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>空间推算负担</td>
+<td>三维测量和持久会话</td>
+<td>图 4 基座对照，图 5 早期学习速度</td>
+<td>分别移除测量、会话记忆和可达性检查</td>
+</tr>
+<tr>
+<td>低延迟下保持成功率</td>
+<td>简短示范与在线优化</td>
+<td>图 5 对长度惩罚，图 4 对直接强化</td>
+<td>相同示范内容、不同推理长度，固定总预算</td>
+</tr>
+<tr>
+<td>通用能力遗忘</td>
+<td>视觉问答混训</td>
+<td>表 1 三项准确率</td>
+<td>无混训组及最终强化检查点</td>
+</tr>
+<tr>
+<td>仿真到真机迁移</td>
+<td>共用接口与后训练策略</td>
+<td>图 6C–G 与表 2</td>
+<td>真机仅监督组、另一机械臂及多场景重复</td>
+</tr>
+</tbody></table>
+<h2>深度分析</h2>
+<h3>为什么单轮一样快，训练成本仍会不同？</h3>
+<p><strong>一次生成的成本和学会策略所需的尝试次数可以分别变化。</strong> 图 5 中，加工具后回复长度变化很小，训练却明显加快，说明工具可能先提高了早期尝试成功的机会。短示范进一步减少每次尝试中需要生成的内容。若前期八次尝试全部失败，按本文规则这一组无法贡献更新，因此更好的初始策略也可能让更多初态产生有效对照。</p>
+<p>这最后一步是对机制的推断。论文没有报告各阶段混合成败组的比例、每轮调用次数和每次更新实际消耗的环境步数。复现时同步记录这三项，才能区分优势来自更快生成、较少交互，还是更高的有效采样率。</p>
+<h3>哪些结论适合带到自己的实验里？</h3>
+<p><strong>先看同接口、同任务的差值，再看跨论文排名。</strong> 图 4 的配对评测回答了已有监督策略再做强化学习是否有用。表 2 固定真机接口，回答整套后训练是否有用。</p>
+<p><strong>复现这项工作要把传感器和控制接口算入系统成本。</strong> 主结果使用 27B 基座、三万余个监督决策步和约 650 个强化学习卡时。视觉定位、可达性判断和轨迹执行需要可靠工具。把低层计算交给工具后，语言模型的回复变短，但部署者仍要维护相机标定、坐标变换和控制器。</p>
+<p><strong>最适合迁移的是允许停下来复测的桌面任务。</strong> 遮挡会使三维测量出错，机械臂可以先停下、换个视角再定位。若目标高速移动，离散工具调用的反馈频率可能跟不上目标变化，即使单轮决策短于一秒，执行时坐标也可能已经失效。</p>
+<h2>局限</h2>
+<ul>
+<li><strong>感知误差会跨轮传播。</strong> 遮挡、反光或相机标定漂移都可能使测量结果偏离真实位置。变量持久化也会让后续动作复用旧坐标，应分别测试重新观测前后的定位误差。</li>
+<li><strong>动作带宽限制了适用场景。</strong> 离散调用适合抓取、放置等可暂停的任务。连续力控、动态追踪和柔性物体操作需要更快的反馈，白板写字的一次成功不足以证明这类能力。</li>
+<li><strong>短推理的代价可能集中在失败恢复阶段。</strong> 平均响应时间无法揭示困难轮次的长尾。论文没有报告失败后重新规划成功率、端到端耗时分位数，或不同推理预算下的恢复曲线。</li>
+<li><strong>训练细节仍有缺口。</strong> 原文给出分组、优势和监督损失，但没有完整列出优化器、学习率、策略更新裁剪参数和部署硬件。仅凭论文可以重建交互与采样逻辑，难以精确复现卡时和延迟。</li>
+</ul>
+<h2>阅读收获</h2>
+<h3>可迁移</h3>
+<ul>
+<li>在桌面操作中把测量和可达性检查封装为可复测的函数，前提是相机标定稳定。让函数同时返回测量时刻，便于追查旧坐标引起的失败。</li>
+<li>做多轮策略训练时先示范简短调用，再用可验证的终局信号优化，前提是同一初态可以重复采样。记录每组是否同时出现成败，用它诊断训练停滞。</li>
+</ul>
+<h3>下一步</h3>
+<ul>
+<li>固定模型、任务和总卡时，交叉比较有无三维工具和有无短示范，检验两者是否互补。用相同初态报告成功率、有效组比例和每次成功的卡时。</li>
+<li>按遮挡程度分层，对比固定短回复与失败后追加推理，记录恢复率和延迟的第 95 百分位。若追加推理无益，再测试换视角重测。</li>
+</ul>
+<h2>关键前置文献</h2>
+<ul>
+<li>Wang 等 2024. Executable Code Actions Elicit Better LLM Agents（可执行代码动作）</li>
+<li>Shao 等 2024. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models（组相对策略优化）</li>
+<li>Tang 等 2026. Training Reasoning Models in Simulation to Natively Use Real Robots（直接强化学习基线）</li>
+</ul>
+<h2>关联论文</h2><ul><li><a href="/papers/pear/">PEAR｜让推理模型在仿真中学会操作真机</a></li></ul></div></main><script src="/assets/app.js?v=research-notes" defer></script></html>
